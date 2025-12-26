@@ -113,6 +113,43 @@
             overflow: hidden;
             margin: 20px 0;
         }
+        .gpu-status {
+            padding: 12px 20px;
+            border-radius: 6px;
+            margin-bottom: 20px;
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .gpu-status.loading {
+            background-color: #fff7e6;
+            border: 1px solid #ffd591;
+            color: #d48806;
+        }
+        .gpu-status.gpu-available {
+            background-color: #f6ffed;
+            border: 1px solid #b7eb8f;
+            color: #389e0d;
+        }
+        .gpu-status.gpu-unavailable {
+            background-color: #fff2e8;
+            border: 1px solid #ffbb96;
+            color: #d4380d;
+        }
+        .gpu-icon {
+            font-size: 24px;
+        }
+        .gpu-info {
+            flex: 1;
+        }
+        .gpu-title {
+            font-weight: bold;
+            font-size: 14px;
+        }
+        .gpu-detail {
+            font-size: 12px;
+            opacity: 0.8;
+        }
         .progress-fill {
             height: 100%;
             background-color: #52c41a;
@@ -128,6 +165,15 @@
 <body>
     <div class="container">
         <h1>🚪 YOLO安防违规监控平台 - 系统初始化</h1>
+        
+        <!-- GPU状态显示 -->
+        <div class="gpu-status loading" id="gpu-status">
+            <span class="gpu-icon">⏳</span>
+            <div class="gpu-info">
+                <div class="gpu-title">正在检测GPU...</div>
+                <div class="gpu-detail">请稍候</div>
+            </div>
+        </div>
         
         <div class="progress-bar">
             <div class="progress-fill" id="progress" style="width: 0%">步骤 0/5</div>
@@ -210,5 +256,50 @@
     </div>
 
     <script src="/static/js/init.js"></script>
+    <script>
+        // 页面加载时检测GPU状态
+        document.addEventListener('DOMContentLoaded', function() {
+            checkGPUStatus();
+        });
+        
+        function checkGPUStatus() {
+            fetch('/api/system/gpu_status')
+                .then(response => response.json())
+                .then(data => {
+                    const statusDiv = document.getElementById('gpu-status');
+                    
+                    if (data.cuda_available) {
+                        statusDiv.className = 'gpu-status gpu-available';
+                        statusDiv.innerHTML = `
+                            <span class="gpu-icon">🚀</span>
+                            <div class="gpu-info">
+                                <div class="gpu-title">GPU加速已启用</div>
+                                <div class="gpu-detail">${data.gpu_name} (共${data.gpu_count}张显卡)</div>
+                            </div>
+                        `;
+                    } else {
+                        statusDiv.className = 'gpu-status gpu-unavailable';
+                        statusDiv.innerHTML = `
+                            <span class="gpu-icon">💻</span>
+                            <div class="gpu-info">
+                                <div class="gpu-title">CPU计算模式</div>
+                                <div class="gpu-detail">${data.message}</div>
+                            </div>
+                        `;
+                    }
+                })
+                .catch(error => {
+                    const statusDiv = document.getElementById('gpu-status');
+                    statusDiv.className = 'gpu-status gpu-unavailable';
+                    statusDiv.innerHTML = `
+                        <span class="gpu-icon">⚠️</span>
+                        <div class="gpu-info">
+                            <div class="gpu-title">GPU检测失败</div>
+                            <div class="gpu-detail">将使用CPU进行计算</div>
+                        </div>
+                    `;
+                });
+        }
+    </script>
 </body>
 </html>

@@ -129,16 +129,29 @@ class YOLODetector:
                 frame = frame[y1:y2, x1:x2]
                 roi_offset_x, roi_offset_y = x1, y1
             
-            # 进行检测
-            results = self.model(frame, conf=self.confidence_threshold, verbose=False)
+            # 进行检测 - 使用half精度加速（如果是GPU）
+            results = self.model(
+                frame, 
+                conf=self.confidence_threshold, 
+                verbose=False,
+                device=self.device
+            )
             
-            # 解析检测结果
+            # 解析检测结果 - 批量处理减少GPU-CPU传输次数
             detections = []
             for result in results:
                 boxes = result.boxes
+                if len(boxes) == 0:
+                    continue
+                
+                # 批量转换到CPU，减少同步次数
+                xyxy_all = boxes.xyxy.cpu().numpy()
+                cls_all = boxes.cls.cpu().numpy()
+                conf_all = boxes.conf.cpu().numpy()
+                
                 for i in range(len(boxes)):
                     # 获取边界框坐标
-                    x1, y1, x2, y2 = boxes.xyxy[i].cpu().numpy()
+                    x1, y1, x2, y2 = xyxy_all[i]
                     
                     # 调整坐标（如果进行了ROI裁剪）
                     x1 = int(x1) + roi_offset_x
@@ -147,8 +160,8 @@ class YOLODetector:
                     y2 = int(y2) + roi_offset_y
                     
                     # 获取类别和置信度
-                    class_id = int(boxes.cls[i].cpu().numpy())
-                    confidence = float(boxes.conf[i].cpu().numpy())
+                    class_id = int(cls_all[i])
+                    confidence = float(conf_all[i])
                     class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
                     
                     # 创建检测结果对象

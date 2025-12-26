@@ -256,17 +256,13 @@ class MonitorEngine:
     
     def _frame_rate_control(self) -> None:
         """
-        帧率控制 - 智能限制帧率
+        帧率控制 - 只在明确配置了帧率限制时生效
         - detection_fps > 0: 使用配置的目标帧率
-        - detection_fps <= 0: 使用视频源的原始帧率（全速但不超过视频帧率）
+        - detection_fps <= 0: 全速运行，不做任何限制
         """
         target_fps = self.config.detection_fps
         
-        # 如果未配置或配置为0，使用视频源帧率
-        if target_fps <= 0:
-            target_fps = self._video_fps
-        
-        # 如果仍然无效，不限制
+        # 如果未配置或配置为0，全速运行不限制
         if target_fps <= 0:
             return
         

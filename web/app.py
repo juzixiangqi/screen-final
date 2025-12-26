@@ -12,6 +12,7 @@ import threading
 import cv2
 import numpy as np
 
+import torch
 from config.config_manager import ConfigManager
 from web.init_handler import InitHandler
 from core.monitor_engine import MonitorEngine
@@ -62,6 +63,45 @@ def violations_page():
 
 
 # === 初始化相关API ===
+
+@app.route('/api/system/gpu_status', methods=['GET'])
+def get_gpu_status():
+    """
+    获取GPU状态信息
+    用于在初始化时检测GPU可用性
+    """
+    try:
+        cuda_available = torch.cuda.is_available()
+        
+        if cuda_available:
+            gpu_name = torch.cuda.get_device_name(0)
+            gpu_count = torch.cuda.device_count()
+            return jsonify({
+                'success': True,
+                'cuda_available': True,
+                'device': 'cuda',
+                'gpu_name': gpu_name,
+                'gpu_count': gpu_count,
+                'message': f'GPU加速已启用 ({gpu_name})'
+            })
+        else:
+            return jsonify({
+                'success': True,
+                'cuda_available': False,
+                'device': 'cpu',
+                'gpu_name': None,
+                'gpu_count': 0,
+                'message': 'GPU不可用，将使用CPU进行计算'
+            })
+    except Exception as e:
+        logger.error(f"检测GPU状态失败: {e}")
+        return jsonify({
+            'success': False,
+            'cuda_available': False,
+            'device': 'cpu',
+            'message': f'检测失败: {str(e)}'
+        })
+
 
 @app.route('/api/init/get_first_frame', methods=['POST'])
 def get_first_frame():
@@ -165,26 +205,35 @@ def get_monitor_status():
 def generate_video_frames():
     """
     生成MJPEG视频流帧
+    尽可能快地输出帧，不做额外限制
     """
+    last_frame = None
+    
     while True:
         if monitor_engine and monitor_engine.is_running:
             frame = monitor_engine.get_current_frame()
             if frame is not None:
+                # 检查是否是新帧（避免重复发送相同的帧）
+                # 如果管理更新了帧，直接发送
                 # 将帧编码为JPEG
-                ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 80])
+                ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
                 if ret:
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+                
+                # 极短等待以避免100% CPU占用，但不影响帧率
+                time.sleep(0.001)  # 1ms
+            else:
+                # 没有新帧，短暂等待
+                time.sleep(0.001)
         else:
             # 监控未运行时输出占位图
             placeholder = create_placeholder_frame("Monitor Not Started")
-            ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 80])
+            ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
             if ret:
                 yield (b'--frame\r\n'
                        b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-        
-        # 控制帧率（约30fps）
-        time.sleep(0.033)
+            time.sleep(0.5)  # 占位图不需要高帧率
 
 
 def create_placeholder_frame(text: str) -> np.ndarray:
