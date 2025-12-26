@@ -1,0 +1,61 @@
+{
+  "detection_area": {
+    "x1": 95,
+    "y1": 263,
+    "x2": 648,
+    "y2": 1279
+  },
+  "doors": [
+    {
+      "door_id": "door1",
+      "door_name": "门1",
+      "door_area": {
+        "x1": 258,
+        "y1": 408,
+        "x2": 258,
+        "y2": 408
+      },
+      "warning_light_area": {
+        "x1": 314,
+        "y1": 1011,
+        "x2": 314,
+        "y2": 1011
+      }
+    }
+  ],
+  "video_source": {
+    "type": "file",
+    "path": "E:\\aiCode\\screenFinal\\data\\video\\333.mp4"
+  },
+  "violation_video_path": "data/violations",
+  "model_path": "models/yolov8s.pt",
+  "detection_confidence": 0.5,
+  "detection_fps": 10,
+  "tracking_max_age": 30,
+  "tracking_min_hits": 3,
+  "buffer_duration": 10,
+  "max_buffer_size_mb": 500,
+  "violation_retention_days": 30,
+  "video_codec": "H264",
+  "video_quality": 23,
+  "multi_person_threshold": 1,
+  "warning_light_min_frames": 3,
+  "web_port": 8080,
+  "web_host": "0.0.0.0",
+  "violation_rules": [
+    {
+      "rule_name": "multi_person",
+      "enabled": true,
+      "parameters": {
+        "threshold": 1
+      }
+    },
+    {
+      "rule_name": "warning_light",
+      "enabled": true,
+      "parameters": {
+        "min_frames": 3
+      }
+    }
+  ]
+}

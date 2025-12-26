@@ -177,7 +177,7 @@ def generate_video_frames():
                            b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
         else:
             # 监控未运行时输出占位图
-            placeholder = create_placeholder_frame("监控未启动")
+            placeholder = create_placeholder_frame("Monitor Not Started")
             ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 80])
             if ret:
                 yield (b'--frame\r\n'

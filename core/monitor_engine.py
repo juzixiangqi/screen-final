@@ -286,14 +286,14 @@ class MonitorEngine:
                 return self._current_frame.copy()
             return None
     
-    def _annotate_frame(self, frame: np.ndarray, detections: list, tracked_objects: dict) -> np.ndarray:
+    def _annotate_frame(self, frame: np.ndarray, detections: list, tracked_objects: list) -> np.ndarray:
         """
         在帧上绘制标注信息
         
         Args:
             frame: 原始视频帧
-            detections: 检测结果列表
-            tracked_objects: 跟踪对象字典
+            detections: 检测结果列表 (List[DetectionResult])
+            tracked_objects: 跟踪对象列表 (List[TrackedObject])
             
         Returns:
             带标注的帧
@@ -357,12 +357,12 @@ class MonitorEngine:
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2
                 )
         
-        # 绘制跟踪ID
-        for track_id, track_info in tracked_objects.items():
-            if 'bbox' in track_info:
-                x1, y1, x2, y2 = map(int, track_info['bbox'])
+        # 绘制跟踪ID (tracked_objects 是 List[TrackedObject])
+        for tracked_obj in tracked_objects:
+            if hasattr(tracked_obj, 'bbox') and hasattr(tracked_obj, 'track_id'):
+                x1, y1, x2, y2 = map(int, tracked_obj.bbox)
                 cv2.putText(
-                    annotated, f"ID:{track_id}",
+                    annotated, f"ID:{tracked_obj.track_id}",
                     (x1, y2 + 20),
                     cv2.FONT_HERSHEY_SIMPLEX, 0.5, (255, 0, 255), 2
                 )
