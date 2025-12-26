@@ -52,6 +52,10 @@ class MonitorEngine:
         self.fps_start_time = time.time()
         self.current_fps = 0.0
         
+        # 帧率控制
+        self._last_frame_time = 0.0
+        self._video_fps = 0.0  # 视频源原始帧率
+        
         # 当前帧存储(用于视频流输出)
         self._current_frame: Optional[np.ndarray] = None
         self._frame_lock = threading.Lock()
@@ -110,6 +114,10 @@ class MonitorEngine:
             # 4. 初始化违规检测器
             logger.info("初始化违规检测器...")
             self.violation_detector = ViolationDetector(self.config.model_dump())
+            
+            # 获取视频源帧率
+            self._video_fps = self.video_input.get_fps()
+            logger.info(f"视频源帧率: {self._video_fps}")
             
             # 5. 初始化缓冲管理器
             logger.info("初始化缓冲管理器...")
@@ -220,8 +228,13 @@ class MonitorEngine:
             # 处理违规事件
             for violation in violations:
                 logger.warning(f"[门{door_id}] 违规: {violation.violation_type}")
-                # 异步保存违规视频
-                self.buffer_manager.save_violation_async(door_id, violation.violation_type)
+                # 同步保存违规视频并获取路径
+                video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
+                if video_path:
+                    # 只保存文件名，不保存完整路径
+                    import os
+                    violation.video_path = os.path.basename(video_path)
+                    logger.info(f"违规视频已保存: {violation.video_path}")
         
         self.frame_count += 1
         
@@ -242,11 +255,30 @@ class MonitorEngine:
             self.fps_start_time = time.time()
     
     def _frame_rate_control(self) -> None:
-        """帧率控制"""
+        """
+        帧率控制 - 智能限制帧率
+        - detection_fps > 0: 使用配置的目标帧率
+        - detection_fps <= 0: 使用视频源的原始帧率（全速但不超过视频帧率）
+        """
         target_fps = self.config.detection_fps
-        if target_fps > 0:
-            sleep_time = 1.0 / target_fps
-            time.sleep(sleep_time)
+        
+        # 如果未配置或配置为0，使用视频源帧率
+        if target_fps <= 0:
+            target_fps = self._video_fps
+        
+        # 如果仍然无效，不限制
+        if target_fps <= 0:
+            return
+        
+        target_frame_time = 1.0 / target_fps
+        current_time = time.time()
+        elapsed = current_time - self._last_frame_time
+        
+        # 只有当处理速度快于目标帧率时才等待
+        if elapsed < target_frame_time:
+            time.sleep(target_frame_time - elapsed)
+        
+        self._last_frame_time = time.time()
     
     def stop(self) -> None:
         """停止监控系统"""

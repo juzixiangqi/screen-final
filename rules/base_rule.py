@@ -19,6 +19,7 @@ class ViolationEvent:
     timestamp: datetime
     details: Dict[str, Any]
     severity: str = "warning"  # warning, serious, critical
+    video_path: Optional[str] = None  # 违规视频文件路径
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -28,7 +29,8 @@ class ViolationEvent:
             'violation_type': self.violation_type,
             'timestamp': self.timestamp.isoformat(),
             'details': self.details,
-            'severity': self.severity
+            'severity': self.severity,
+            'video_path': self.video_path
         }
 
 

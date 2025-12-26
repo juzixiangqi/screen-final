@@ -245,17 +245,27 @@ def get_violations():
 
 @app.route('/api/violations/video/<path:filename>', methods=['GET'])
 def get_violation_video(filename):
-    """下载违规视频"""
+    """获取/播放违规视频"""
     try:
         if not config_manager.config:
-            return jsonify({'success': False, 'message': '配置未加载'})
+            # 尝试加载配置
+            if config_manager.config_exists():
+                config_manager.load_config()
+            else:
+                return jsonify({'success': False, 'message': '配置未加载'})
         
         video_path = os.path.join(config_manager.config.violation_video_path, filename)
         
         if not os.path.exists(video_path):
             return jsonify({'success': False, 'message': '视频文件不存在'})
         
-        return send_file(video_path, as_attachment=True)
+        # 支持在线播放，设置mimetype为video/mp4
+        return send_file(
+            video_path, 
+            mimetype='video/mp4',
+            as_attachment=False,
+            download_name=filename
+        )
     
     except Exception as e:
         logger.error(f"获取违规视频失败: {e}")

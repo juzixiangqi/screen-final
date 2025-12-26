@@ -30,7 +30,7 @@
   "violation_video_path": "data/violations",
   "model_path": "models/yolov8s.pt",
   "detection_confidence": 0.5,
-  "detection_fps": 10,
+  "detection_fps": 0,
   "tracking_max_age": 30,
   "tracking_min_hits": 3,
   "buffer_duration": 10,
