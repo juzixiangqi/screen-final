@@ -1,0 +1,103 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>违规记录 - YOLO安防违规监控平台</title>
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f0f2f5;
+        }
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #1890ff;
+            padding-bottom: 10px;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: #1890ff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-bottom: 20px;
+        }
+        table {
+            width: 100%;
+            border-collapse: collapse;
+        }
+        th, td {
+            padding: 12px;
+            text-align: left;
+            border-bottom: 1px solid #f0f0f0;
+        }
+        th {
+            background-color: #fafafa;
+            font-weight: 600;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>📋 违规记录</h1>
+        <button onclick="window.location.href='/monitor'">返回监控</button>
+        <button onclick="loadAllViolations()">刷新记录</button>
+
+        <table>
+            <thead>
+                <tr>
+                    <th>时间</th>
+                    <th>门编号</th>
+                    <th>违规类型</th>
+                    <th>详情</th>
+                    <th>级别</th>
+                </tr>
+            </thead>
+            <tbody id="violations-body">
+                <tr><td colspan="5" style="text-align:center">加载中...</td></tr>
+            </tbody>
+        </table>
+    </div>
+
+    <script>
+        async function loadAllViolations() {
+            try {
+                const response = await fetch('/api/violations/list?limit=100');
+                const data = await response.json();
+                const tbody = document.getElementById('violations-body');
+                
+                if (data.violations && data.violations.length > 0) {
+                    tbody.innerHTML = '';
+                    data.violations.forEach(v => {
+                        const row = tbody.insertRow();
+                        row.innerHTML = `
+                            <td>${new Date(v.timestamp).toLocaleString()}</td>
+                            <td>${v.door_id}</td>
+                            <td>${v.violation_type}</td>
+                            <td>${v.details.description || '-'}</td>
+                            <td>${v.severity}</td>
+                        `;
+                    });
+                } else {
+                    tbody.innerHTML = '<tr><td colspan="5" style="text-align:center">暂无违规记录</td></tr>';
+                }
+            } catch (error) {
+                alert('加载失败: ' + error.message);
+            }
+        }
+
+        window.onload = loadAllViolations;
+    </script>
+</body>
+</html>

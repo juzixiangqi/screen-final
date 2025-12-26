@@ -1,0 +1,221 @@
+"""
+YOLO检测层
+加载YOLO模型并进行目标检测
+"""
+
+import logging
+from typing import List, Dict, Any, Optional, Tuple
+import numpy as np
+from ultralytics import YOLO
+import torch
+
+
+logger = logging.getLogger(__name__)
+
+
+class DetectionResult:
+    """检测结果数据类"""
+    
+    def __init__(self, class_id: int, class_name: str, bbox: Tuple[int, int, int, int], 
+                 confidence: float, frame_timestamp: float):
+        """
+        初始化检测结果
+        
+        Args:
+            class_id: 类别ID
+            class_name: 类别名称
+            bbox: 边界框坐标(x1, y1, x2, y2)
+            confidence: 置信度
+            frame_timestamp: 帧时间戳
+        """
+        self.class_id = class_id
+        self.class_name = class_name
+        self.bbox = bbox
+        self.confidence = confidence
+        self.frame_timestamp = frame_timestamp
+    
+    def to_dict(self) -> Dict[str, Any]:
+        """转换为字典"""
+        return {
+            'class_id': self.class_id,
+            'class_name': self.class_name,
+            'bbox': self.bbox,
+            'confidence': self.confidence,
+            'frame_timestamp': self.frame_timestamp
+        }
+    
+    def get_center(self) -> Tuple[int, int]:
+        """获取边界框中心点"""
+        x1, y1, x2, y2 = self.bbox
+        return ((x1 + x2) // 2, (y1 + y2) // 2)
+
+
+class YOLODetector:
+    """YOLO检测器"""
+    
+    # 类别名称映射
+    CLASS_NAMES = {
+        0: "door_open",      # 门（开启状态）
+        1: "person",         # 人员
+        2: "warning_light"   # 警示灯（开启状态）
+    }
+    
+    def __init__(self, model_path: str, confidence_threshold: float = 0.5, 
+                 device: Optional[str] = None):
+        """
+        初始化YOLO检测器
+        
+        Args:
+            model_path: YOLO模型文件路径
+            confidence_threshold: 置信度阈值
+            device: 运行设备（'cuda'或'cpu'），None则自动选择
+        """
+        self.model_path = model_path
+        self.confidence_threshold = confidence_threshold
+        self.model: Optional[YOLO] = None
+        
+        # 自动选择设备
+        if device is None:
+            self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+        else:
+            self.device = device
+        
+        logger.info(f"使用设备: {self.device}")
+    
+    def load_model(self) -> bool:
+        """
+        加载YOLO模型
+        
+        Returns:
+            是否成功加载
+        """
+        try:
+            logger.info(f"加载YOLO模型: {self.model_path}")
+            self.model = YOLO(self.model_path)
+            
+            # 移动模型到指定设备
+            if self.device == 'cuda':
+                self.model.to('cuda')
+            
+            logger.info("YOLO模型加载成功")
+            return True
+        
+        except Exception as e:
+            logger.error(f"加载YOLO模型失败: {e}")
+            return False
+    
+    def detect(self, frame: np.ndarray, detection_area: Optional[Tuple[int, int, int, int]] = None,
+               timestamp: float = 0.0) -> List[DetectionResult]:
+        """
+        对视频帧进行目标检测
+        
+        Args:
+            frame: 视频帧
+            detection_area: 检测区域(x1, y1, x2, y2)，None表示全图检测
+            timestamp: 帧时间戳
+            
+        Returns:
+            检测结果列表
+        """
+        if self.model is None:
+            logger.error("模型未加载")
+            return []
+        
+        try:
+            # 如果指定了检测区域，裁剪图像
+            roi_offset_x, roi_offset_y = 0, 0
+            if detection_area is not None:
+                x1, y1, x2, y2 = detection_area
+                frame = frame[y1:y2, x1:x2]
+                roi_offset_x, roi_offset_y = x1, y1
+            
+            # 进行检测
+            results = self.model(frame, conf=self.confidence_threshold, verbose=False)
+            
+            # 解析检测结果
+            detections = []
+            for result in results:
+                boxes = result.boxes
+                for i in range(len(boxes)):
+                    # 获取边界框坐标
+                    x1, y1, x2, y2 = boxes.xyxy[i].cpu().numpy()
+                    
+                    # 调整坐标（如果进行了ROI裁剪）
+                    x1 = int(x1) + roi_offset_x
+                    y1 = int(y1) + roi_offset_y
+                    x2 = int(x2) + roi_offset_x
+                    y2 = int(y2) + roi_offset_y
+                    
+                    # 获取类别和置信度
+                    class_id = int(boxes.cls[i].cpu().numpy())
+                    confidence = float(boxes.conf[i].cpu().numpy())
+                    class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
+                    
+                    # 创建检测结果对象
+                    detection = DetectionResult(
+                        class_id=class_id,
+                        class_name=class_name,
+                        bbox=(x1, y1, x2, y2),
+                        confidence=confidence,
+                        frame_timestamp=timestamp
+                    )
+                    detections.append(detection)
+            
+            return detections
+        
+        except Exception as e:
+            logger.error(f"检测失败: {e}")
+            return []
+    
+    def filter_by_class(self, detections: List[DetectionResult], 
+                       class_name: str) -> List[DetectionResult]:
+        """
+        按类别过滤检测结果
+        
+        Args:
+            detections: 检测结果列表
+            class_name: 类别名称
+            
+        Returns:
+            过滤后的检测结果列表
+        """
+        return [d for d in detections if d.class_name == class_name]
+    
+    def filter_by_area(self, detections: List[DetectionResult], 
+                      area: Tuple[int, int, int, int]) -> List[DetectionResult]:
+        """
+        按区域过滤检测结果（检测框与区域有交集）
+        
+        Args:
+            detections: 检测结果列表
+            area: 区域坐标(x1, y1, x2, y2)
+            
+        Returns:
+            过滤后的检测结果列表
+        """
+        ax1, ay1, ax2, ay2 = area
+        filtered = []
+        
+        for detection in detections:
+            bx1, by1, bx2, by2 = detection.bbox
+            
+            # 检查是否有交集
+            if not (bx2 < ax1 or bx1 > ax2 or by2 < ay1 or by1 > ay2):
+                filtered.append(detection)
+        
+        return filtered
+    
+    def is_point_in_bbox(self, point: Tuple[int, int], bbox: Tuple[int, int, int, int]) -> bool:
+        """
+        判断点是否在边界框内
+        
+        Args:
+            point: 点坐标(x, y)
+            bbox: 边界框(x1, y1, x2, y2)
+            
+        Returns:
+            是否在边界框内
+        """
+        px, py = point
+        x1, y1, x2, y2 = bbox
+        return x1 <= px <= x2 and y1 <= py <= y2

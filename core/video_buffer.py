@@ -1,0 +1,248 @@
+"""
+视频缓冲与存储层
+维护循环缓冲区并保存违规视频
+"""
+
+import logging
+import os
+import cv2
+import numpy as np
+from collections import deque
+from typing import Optional, Tuple
+from datetime import datetime
+import threading
+
+
+logger = logging.getLogger(__name__)
+
+
+class VideoBuffer:
+    """视频循环缓冲区"""
+    
+    def __init__(self, buffer_duration: int, fps: float, max_buffer_size_mb: int = 500):
+        """
+        初始化视频缓冲区
+        
+        Args:
+            buffer_duration: 缓冲时长（秒）
+            fps: 视频帧率
+            max_buffer_size_mb: 最大缓冲区大小（MB）
+        """
+        self.buffer_duration = buffer_duration
+        self.fps = fps
+        self.max_buffer_size_mb = max_buffer_size_mb
+        
+        # 计算缓冲区容量（帧数）
+        self.max_frames = int(buffer_duration * fps)
+        
+        # 使用双端队列实现循环缓冲
+        self.buffer: deque = deque(maxlen=self.max_frames)
+        
+        # 缓冲区锁
+        self.lock = threading.Lock()
+        
+        logger.info(f"初始化视频缓冲区: {buffer_duration}秒, {self.max_frames}帧")
+    
+    def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
+        """
+        添加帧到缓冲区
+        
+        Args:
+            frame: 视频帧
+            timestamp: 时间戳
+        """
+        with self.lock:
+            self.buffer.append((frame.copy(), timestamp))
+    
+    def get_buffer_frames(self) -> list:
+        """
+        获取缓冲区中的所有帧
+        
+        Returns:
+            帧列表，每个元素为(frame, timestamp)
+        """
+        with self.lock:
+            return list(self.buffer)
+    
+    def clear(self) -> None:
+        """清空缓冲区"""
+        with self.lock:
+            self.buffer.clear()
+    
+    def get_buffer_size(self) -> Tuple[int, float]:
+        """
+        获取缓冲区大小
+        
+        Returns:
+            (帧数, 内存占用MB)
+        """
+        with self.lock:
+            frame_count = len(self.buffer)
+            if frame_count > 0:
+                # 估算内存占用
+                first_frame = self.buffer[0][0]
+                frame_size_mb = first_frame.nbytes / (1024 * 1024)
+                total_size_mb = frame_size_mb * frame_count
+                return frame_count, total_size_mb
+            return 0, 0.0
+
+
+class VideoSaver:
+    """视频保存器"""
+    
+    def __init__(self, output_path: str, video_codec: str = "H264", 
+                 video_quality: int = 23):
+        """
+        初始化视频保存器
+        
+        Args:
+            output_path: 输出路径
+            video_codec: 视频编码格式
+            video_quality: 视频质量（CRF值）
+        """
+        self.output_path = output_path
+        self.video_codec = video_codec
+        self.video_quality = video_quality
+        
+        # 确保输出目录存在
+        os.makedirs(output_path, exist_ok=True)
+        
+        logger.info(f"初始化视频保存器: {output_path}")
+    
+    def save_violation_video(self, frames: list, door_id: str, violation_type: str,
+                            fps: float = 30.0) -> Optional[str]:
+        """
+        保存违规视频
+        
+        Args:
+            frames: 帧列表，每个元素为(frame, timestamp)
+            door_id: 门编号
+            violation_type: 违规类型
+            fps: 视频帧率
+            
+        Returns:
+            保存的文件路径，失败返回None
+        """
+        if not frames:
+            logger.warning("没有帧可保存")
+            return None
+        
+        try:
+            # 生成文件名
+            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
+            filename = f"violation_{door_id}_{violation_type}_{timestamp_str}.mp4"
+            filepath = os.path.join(self.output_path, filename)
+            
+            # 获取第一帧的尺寸
+            first_frame = frames[0][0]
+            height, width = first_frame.shape[:2]
+            
+            # 创建VideoWriter
+            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
+            out = cv2.VideoWriter(filepath, fourcc, fps, (width, height))
+            
+            if not out.isOpened():
+                logger.error("无法创建视频写入器")
+                return None
+            
+            # 写入所有帧
+            for frame, _ in frames:
+                out.write(frame)
+            
+            out.release()
+            logger.info(f"违规视频已保存: {filepath}")
+            
+            return filepath
+        
+        except Exception as e:
+            logger.error(f"保存违规视频失败: {e}")
+            return None
+    
+    def save_violation_video_async(self, frames: list, door_id: str, 
+                                   violation_type: str, fps: float = 30.0) -> None:
+        """
+        异步保存违规视频
+        
+        Args:
+            frames: 帧列表
+            door_id: 门编号
+            violation_type: 违规类型
+            fps: 视频帧率
+        """
+        def save_thread():
+            self.save_violation_video(frames, door_id, violation_type, fps)
+        
+        thread = threading.Thread(target=save_thread, daemon=True)
+        thread.start()
+
+
+class BufferManager:
+    """缓冲管理器"""
+    
+    def __init__(self, buffer_duration: int, fps: float, output_path: str,
+                 video_codec: str = "H264", video_quality: int = 23,
+                 max_buffer_size_mb: int = 500):
+        """
+        初始化缓冲管理器
+        
+        Args:
+            buffer_duration: 缓冲时长（秒）
+            fps: 视频帧率
+            output_path: 违规视频输出路径
+            video_codec: 视频编码格式
+            video_quality: 视频质量
+            max_buffer_size_mb: 最大缓冲区大小（MB）
+        """
+        self.video_buffer = VideoBuffer(buffer_duration, fps, max_buffer_size_mb)
+        self.video_saver = VideoSaver(output_path, video_codec, video_quality)
+        self.fps = fps
+    
+    def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
+        """
+        添加帧到缓冲区
+        
+        Args:
+            frame: 视频帧
+            timestamp: 时间戳
+        """
+        self.video_buffer.add_frame(frame, timestamp)
+    
+    def save_violation(self, door_id: str, violation_type: str) -> Optional[str]:
+        """
+        保存违规视频
+        
+        Args:
+            door_id: 门编号
+            violation_type: 违规类型
+            
+        Returns:
+            保存的文件路径
+        """
+        frames = self.video_buffer.get_buffer_frames()
+        return self.video_saver.save_violation_video(frames, door_id, violation_type, self.fps)
+    
+    def save_violation_async(self, door_id: str, violation_type: str) -> None:
+        """
+        异步保存违规视频
+        
+        Args:
+            door_id: 门编号
+            violation_type: 违规类型
+        """
+        frames = self.video_buffer.get_buffer_frames()
+        self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+    
+    def get_buffer_status(self) -> dict:
+        """
+        获取缓冲区状态
+        
+        Returns:
+            状态字典
+        """
+        frame_count, size_mb = self.video_buffer.get_buffer_size()
+        return {
+            'frame_count': frame_count,
+            'size_mb': round(size_mb, 2),
+            'max_frames': self.video_buffer.max_frames,
+            'max_size_mb': self.video_buffer.max_buffer_size_mb
+        }

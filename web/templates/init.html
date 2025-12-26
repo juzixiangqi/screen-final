@@ -1,0 +1,214 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>系统初始化 - YOLO安防违规监控平台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f0f2f5;
+        }
+        .container {
+            max-width: 1400px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #1890ff;
+            padding-bottom: 10px;
+        }
+        .step {
+            margin: 30px 0;
+            padding: 20px;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+        }
+        .step-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #1890ff;
+            margin-bottom: 15px;
+        }
+        .form-group {
+            margin: 15px 0;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 500;
+        }
+        input, select {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: #1890ff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #40a9ff;
+        }
+        button:disabled {
+            background-color: #d9d9d9;
+            cursor: not-allowed;
+        }
+        #canvas-container {
+            position: relative;
+            display: inline-block;
+            margin: 20px 0;
+        }
+        #annotation-canvas {
+            border: 2px solid #1890ff;
+            cursor: crosshair;
+            max-width: 100%;
+        }
+        .annotation-list {
+            margin-top: 20px;
+        }
+        .annotation-item {
+            padding: 10px;
+            margin: 5px 0;
+            background: #f5f5f5;
+            border-left: 3px solid #1890ff;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .delete-btn {
+            background-color: #ff4d4f;
+            padding: 5px 10px;
+            font-size: 12px;
+        }
+        .delete-btn:hover {
+            background-color: #ff7875;
+        }
+        .instruction {
+            background-color: #e6f7ff;
+            border-left: 4px solid #1890ff;
+            padding: 12px;
+            margin: 15px 0;
+            border-radius: 4px;
+        }
+        .progress-bar {
+            width: 100%;
+            height: 30px;
+            background-color: #f0f0f0;
+            border-radius: 4px;
+            overflow: hidden;
+            margin: 20px 0;
+        }
+        .progress-fill {
+            height: 100%;
+            background-color: #52c41a;
+            transition: width 0.3s;
+            display: flex;
+            align-items: center;
+            justify-content: center;
+            color: white;
+            font-weight: bold;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🚪 YOLO安防违规监控平台 - 系统初始化</h1>
+        
+        <div class="progress-bar">
+            <div class="progress-fill" id="progress" style="width: 0%">步骤 0/5</div>
+        </div>
+
+        <!-- 步骤1: 视频源配置 -->
+        <div class="step" id="step1">
+            <div class="step-title">步骤 1: 配置视频源</div>
+            <div class="form-group">
+                <label>视频源类型:</label>
+                <select id="video-type">
+                    <option value="file">本地视频文件</option>
+                    <option value="camera">网络摄像头</option>
+                </select>
+            </div>
+            <div class="form-group">
+                <label>视频源路径:</label>
+                <input type="text" id="video-path" placeholder="例如: E:\videos\test.mp4 或 rtsp://192.168.1.100/stream">
+            </div>
+            <div class="form-group">
+                <label>YOLO模型路径:</label>
+                <input type="text" id="model-path" value="models/yolo_model.pt">
+            </div>
+            <div class="form-group">
+                <label>违规视频存储路径:</label>
+                <input type="text" id="violation-path" value="data/violations">
+            </div>
+            <button onclick="loadFirstFrame()">加载视频第一帧</button>
+        </div>
+
+        <!-- 步骤2: 标注识别区域 -->
+        <div class="step" id="step2" style="display:none;">
+            <div class="step-title">步骤 2: 框选识别区域</div>
+            <div class="instruction">
+                💡 使用鼠标在图像上拖拽框选YOLO检测的有效区域（建议选择包含所有门的最小矩形）
+            </div>
+            <div id="canvas-container">
+                <canvas id="annotation-canvas"></canvas>
+            </div>
+            <div>
+                <button onclick="clearCurrentAnnotation()">清除标注</button>
+                <button onclick="finishDetectionArea()">确认识别区域</button>
+            </div>
+        </div>
+
+        <!-- 步骤3: 标注门区域 -->
+        <div class="step" id="step3" style="display:none;">
+            <div class="step-title">步骤 3: 标注门区域</div>
+            <div class="instruction">
+                💡 依次标注每个门的位置。请先框选门区域，然后框选对应的警示灯区域
+            </div>
+            <div>当前标注: <span id="current-annotation-type">门区域</span></div>
+            <div id="canvas-container-doors">
+                <canvas id="annotation-canvas-doors"></canvas>
+            </div>
+            <div class="annotation-list" id="door-list"></div>
+            <div>
+                <button onclick="clearCurrentDoorAnnotation()">清除当前标注</button>
+                <button onclick="addNextDoor()" id="add-door-btn">添加下一个门</button>
+                <button onclick="finishDoorAnnotation()">完成所有门标注</button>
+            </div>
+        </div>
+
+        <!-- 步骤4: 确认配置 -->
+        <div class="step" id="step4" style="display:none;">
+            <div class="step-title">步骤 4: 确认配置信息</div>
+            <div id="config-summary"></div>
+            <div>
+                <button onclick="saveConfiguration()">保存配置并启动系统</button>
+                <button onclick="restartInitialization()" style="background-color: #faad14;">重新初始化</button>
+            </div>
+        </div>
+
+        <!-- 步骤5: 完成 -->
+        <div class="step" id="step5" style="display:none;">
+            <div class="step-title">✅ 初始化完成</div>
+            <p>配置已成功保存！</p>
+            <button onclick="goToMonitor()">进入监控页面</button>
+        </div>
+    </div>
+
+    <script src="/static/js/init.js"></script>
+</body>
+</html>
