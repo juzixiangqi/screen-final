@@ -48,10 +48,16 @@ class MonitorEngine:
         # 运行状态
         self.is_running = False
         self.frame_count = 0
-        self.fps_counter = 0
-        self.fps_start_time = time.time()
-        self.current_fps = 0.0
-        
+
+        # FPS统计 - 分别统计读取FPS和处理FPS
+        self.read_fps_counter = 0
+        self.read_fps_start_time = time.time()
+        self.current_read_fps = 0.0
+
+        self.process_fps_counter = 0
+        self.process_fps_start_time = time.time()
+        self.current_process_fps = 0.0
+
         # 帧率控制
         self._last_frame_time = 0.0
         self._video_fps = 0.0  # 视频源原始帧率
@@ -115,16 +121,32 @@ class MonitorEngine:
             logger.info("初始化违规检测器...")
             self.violation_detector = ViolationDetector(self.config.model_dump())
             
-            # 获取视频源帧率
+            # 获取视频源帧率和类型
             self._video_fps = self.video_input.get_fps()
-            logger.info(f"视频源帧率: {self._video_fps}")
-            
+            self._video_source_type = self.config.video_source.type
+            logger.info(f"视频源类型: {self._video_source_type}, 帧率: {self._video_fps}")
+
             # 5. 初始化缓冲管理器
             logger.info("初始化缓冲管理器...")
-            video_fps = self.video_input.get_fps()
+            # BufferManager使用的fps逻辑:
+            # - 对于file: 如果detection_fps <= 0，使用视频源fps（保持同步）
+            # - 对于camera: 如果detection_fps <= 0，使用默认30fps（全速）
+            # - 如果detection_fps > 0，使用配置的fps
+            if self.config.detection_fps <= 0:
+                if self._video_source_type == 'file':
+                    # 本地视频：使用视频源fps，与原视频同步
+                    buffer_fps = self._video_fps
+                else:
+                    # 摄像头：使用默认30fps
+                    buffer_fps = 30
+            else:
+                # 限速模式：使用配置的fps
+                buffer_fps = self.config.detection_fps
+
+            logger.info(f"缓冲区使用fps: {buffer_fps} (检测fps配置={self.config.detection_fps}, 视频源fps={self._video_fps}, 视频源类型={self._video_source_type})")
             self.buffer_manager = BufferManager(
                 buffer_duration=self.config.buffer_duration,
-                fps=video_fps,
+                fps=buffer_fps,
                 output_path=self.config.violation_video_path,
                 video_codec=self.config.video_codec,
                 video_quality=self.config.video_quality,
@@ -149,21 +171,41 @@ class MonitorEngine:
         
         try:
             while self.is_running:
-                # 读取视频帧
+                # 读取视频帧（总是读取，保持与视频同步）
                 ret, frame, timestamp = self.video_input.read()
-                
+
                 if not ret:
                     logger.warning("无法读取视频帧")
                     break
-                
+
+                # 更新读取FPS统计
+                self.read_fps_counter += 1
+                read_elapsed = time.time() - self.read_fps_start_time
+                if read_elapsed >= 1.0:
+                    self.current_read_fps = self.read_fps_counter / read_elapsed
+                    self.read_fps_counter = 0
+                    self.read_fps_start_time = time.time()
+
+                # 帧率控制 - 检查是否应该处理这一帧
+                if not self._should_process_frame():
+                    # 跳过处理这一帧(仅当配置了具体的detection_fps时才会执行到这里)
+                    continue
+
                 # 处理帧
                 self._process_frame(frame, timestamp)
-                
-                # 更新FPS统计
-                self._update_fps()
-                
-                # 帧率控制
-                self._frame_rate_control()
+
+                # 更新处理FPS统计
+                self.process_fps_counter += 1
+                process_elapsed = time.time() - self.process_fps_start_time
+                if process_elapsed >= 1.0:
+                    self.current_process_fps = self.process_fps_counter / process_elapsed
+                    # 显示FPS信息
+                    logger.info(f"读取FPS: {self.current_read_fps:.2f} | 处理FPS: {self.current_process_fps:.2f}")
+                    self.process_fps_counter = 0
+                    self.process_fps_start_time = time.time()
+
+                # 记录处理时间用于下一次帧率控制
+                self._last_frame_time = time.time()
         
         except KeyboardInterrupt:
             logger.info("接收到中断信号，停止监控...")
@@ -196,85 +238,162 @@ class MonitorEngine:
         
         # 对象跟踪
         tracked_objects = self.tracker.update(detections, frame)
-        
-        # 违规检测（遍历每个门）
-        for door_config in self.config.doors:
-            door_id = door_config.door_id
-            door_area = (
-                door_config.door_area.x1,
-                door_config.door_area.y1,
-                door_config.door_area.x2,
-                door_config.door_area.y2
+
+        # 违规检测
+        if len(self.config.doors) == 0:
+            # 没有门配置: 使用全局检测模式(用于仅检测人的场景)
+            violations = self.violation_detector.detect_violations_global(
+                detections=detections
             )
-            warning_light_area = (
-                door_config.warning_light_area.x1,
-                door_config.warning_light_area.y1,
-                door_config.warning_light_area.x2,
-                door_config.warning_light_area.y2
-            )
-            
-            # 获取门跟踪器
-            door_tracker = self.tracker.get_door_tracker(door_id)
-            
-            # 检测违规
-            violations = self.violation_detector.detect_violations(
-                door_id=door_id,
-                detections=detections,
-                door_tracker=door_tracker,
-                door_area=door_area,
-                warning_light_area=warning_light_area
-            )
-            
+
             # 处理违规事件
             for violation in violations:
-                logger.warning(f"[门{door_id}] 违规: {violation.violation_type}")
-                # 同步保存违规视频并获取路径
-                video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
-                if video_path:
-                    # 只保存文件名，不保存完整路径
-                    import os
-                    violation.video_path = os.path.basename(video_path)
-                    logger.info(f"违规视频已保存: {violation.video_path}")
-        
+                logger.warning(f"[全局] 违规: {violation.violation_type}")
+
+                # 保存违规视频
+                self._save_violation_video(violation)
+        else:
+            # 有门配置: 遍历每个门进行检测
+            for door_config in self.config.doors:
+                door_id = door_config.door_id
+                door_area = (
+                    door_config.door_area.x1,
+                    door_config.door_area.y1,
+                    door_config.door_area.x2,
+                    door_config.door_area.y2
+                )
+                warning_light_area = (
+                    door_config.warning_light_area.x1,
+                    door_config.warning_light_area.y1,
+                    door_config.warning_light_area.x2,
+                    door_config.warning_light_area.y2
+                )
+
+                # 获取门跟踪器
+                door_tracker = self.tracker.get_door_tracker(door_id)
+
+                # 检测违规
+                violations = self.violation_detector.detect_violations(
+                    door_id=door_id,
+                    detections=detections,
+                    door_tracker=door_tracker,
+                    door_area=door_area,
+                    warning_light_area=warning_light_area
+                )
+
+                # 处理违规事件
+                for violation in violations:
+                    logger.warning(f"[门{door_id}] 违规: {violation.violation_type}")
+
+                    # 保存违规视频
+                    self._save_violation_video(violation)
+
         self.frame_count += 1
-        
+
         # 保存当前帧(带标注)用于视频流输出
         annotated_frame = self._annotate_frame(frame, detections, tracked_objects)
         with self._frame_lock:
             self._current_frame = annotated_frame
-    
-    def _update_fps(self) -> None:
-        """更新FPS统计"""
-        self.fps_counter += 1
-        elapsed = time.time() - self.fps_start_time
-        
-        if elapsed >= 1.0:
-            self.current_fps = self.fps_counter / elapsed
-            logger.info(f"当前FPS: {self.current_fps:.2f}")
-            self.fps_counter = 0
-            self.fps_start_time = time.time()
-    
-    def _frame_rate_control(self) -> None:
+
+    def _save_violation_video(self, violation) -> None:
         """
-        帧率控制 - 只在明确配置了帧率限制时生效
-        - detection_fps > 0: 使用配置的目标帧率
-        - detection_fps <= 0: 全速运行，不做任何限制
+        保存违规视频
+
+        Args:
+            violation: 违规事件对象
         """
+        door_id = violation.door_id if hasattr(violation, 'door_id') else "global"
+
+        # 根据违规类型和事件时间戳选择保存方式
+        if violation.event_timestamp is not None:
+            # 使用时间戳保存
+            if violation.violation_type == 'multi_person':
+                # 多人通行违规: 保存上一次门开启前3秒 + 后3秒 (共6秒)
+                video_path = self.buffer_manager.save_violation_with_timestamp(
+                    door_id=door_id,
+                    violation_type=violation.violation_type,
+                    target_timestamp=violation.event_timestamp,
+                    pre_seconds=3.0,
+                    post_seconds=3.0
+                )
+            elif violation.violation_type == 'warning_light':
+                # 警示灯违规: 保存亮前2秒 + 亮后2秒 (共4秒)
+                video_path = self.buffer_manager.save_violation_with_timestamp(
+                    door_id=door_id,
+                    violation_type=violation.violation_type,
+                    target_timestamp=violation.event_timestamp,
+                    pre_seconds=2.0,
+                    post_seconds=2.0
+                )
+            elif violation.violation_type == 'squat':
+                # 违规动作违规: 保存检测到动作前2秒 + 后2秒 (共4秒)
+                video_path = self.buffer_manager.save_violation_with_timestamp(
+                    door_id=door_id,
+                    violation_type=violation.violation_type,
+                    target_timestamp=violation.event_timestamp,
+                    pre_seconds=2.0,
+                    post_seconds=2.0
+                )
+            elif violation.violation_type == 'person_in_area':
+                # 识别区域有人违规: 保存检测到人前2秒 + 后2秒 (共4秒)
+                video_path = self.buffer_manager.save_violation_with_timestamp(
+                    door_id=door_id,
+                    violation_type=violation.violation_type,
+                    target_timestamp=violation.event_timestamp,
+                    pre_seconds=2.0,
+                    post_seconds=2.0
+                )
+            else:
+                # 其他违规类型: 使用默认的缓冲区保存方式
+                video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
+        else:
+            # 没有时间戳: 使用默认的缓冲区保存方式
+            video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
+
+        if video_path:
+            # 只保存文件名，不保存完整路径
+            import os
+            violation.video_path = os.path.basename(video_path)
+            logger.info(f"违规视频已保存: {violation.video_path}")
+    
+    def _should_process_frame(self) -> bool:
+        """
+        判断是否应该处理当前帧 - 帧率控制逻辑
+
+        对于camera (实时监控):
+        - detection_fps <= 0: 全速运行，处理所有帧
+        - detection_fps > 0: 按配置的目标帧率处理帧
+
+        对于file (本地视频):
+        - detection_fps <= 0: FileSource已经按原始FPS控制读取速度,处理所有读取的帧
+        - detection_fps > 0: 按配置的目标帧率处理帧(跳过部分帧)
+
+        Returns:
+            是否应该处理这一帧
+        """
+        # 对于本地视频且detection_fps <= 0,FileSource已经控制了读取速度
+        # 直接处理所有读取的帧,不再跳过
+        if self._video_source_type == 'file' and self.config.detection_fps <= 0:
+            return True
+
+        # 确定目标fps
         target_fps = self.config.detection_fps
-        
-        # 如果未配置或配置为0，全速运行不限制
+
+        # 如果配置为全速，直接处理所有帧
         if target_fps <= 0:
-            return
-        
-        target_frame_time = 1.0 / target_fps
+            return True  # 全速运行，不限制
+
         current_time = time.time()
         elapsed = current_time - self._last_frame_time
-        
-        # 只有当处理速度快于目标帧率时才等待
+
+        # 计算需要的帧间隔时间
+        target_frame_time = 1.0 / target_fps
+
+        # 如果距离上次处理时间不足间隔，跳过这一帧
         if elapsed < target_frame_time:
-            time.sleep(target_frame_time - elapsed)
-        
-        self._last_frame_time = time.time()
+            return False
+
+        return True
     
     def stop(self) -> None:
         """停止监控系统"""
@@ -297,7 +416,8 @@ class MonitorEngine:
         return {
             'is_running': self.is_running,
             'frame_count': self.frame_count,
-            'current_fps': round(self.current_fps, 2),
+            'read_fps': round(self.current_read_fps, 2),
+            'process_fps': round(self.current_process_fps, 2),
             'buffer_status': self.buffer_manager.get_buffer_status() if self.buffer_manager else {},
             'violation_count': len(self.violation_detector.violation_history) if self.violation_detector else 0
         }
@@ -396,8 +516,9 @@ class MonitorEngine:
                 )
         
         # 绘制FPS和帧计数
+        fps_text = f"Read: {self.current_read_fps:.1f}fps | Process: {self.current_process_fps:.1f}fps | Frame: {self.frame_count}"
         cv2.putText(
-            annotated, f"FPS: {self.current_fps:.1f} | Frame: {self.frame_count}",
+            annotated, fps_text,
             (10, 30),
             cv2.FONT_HERSHEY_SIMPLEX, 0.8, (0, 255, 255), 2
         )

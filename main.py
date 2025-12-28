@@ -30,27 +30,46 @@ logger = logging.getLogger(__name__)
 def run_command(args):
     """运行监控系统"""
     config_manager = ConfigManager()
-    
-    # 检查配置文件是否存在
-    if not config_manager.config_exists():
-        logger.error("配置文件不存在，请先运行初始化或通过Web界面配置")
-        logger.info("运行 'python main.py run --web' 启动Web界面进行配置")
-        return
-    
-    # 加载配置
-    try:
-        config_manager.load_config()
-    except Exception as e:
-        logger.error(f"配置文件加载失败: {e}")
-        return
-    
+
     if args.web:
         # Web模式：启动Web服务器
+        # Web服务器会自己检查配置文件是否存在，并跳转到对应页面
         logger.info("启动Web界面模式...")
-        config = config_manager.get_config()
-        run_web_server(host=config.web_host, port=config.web_port)
+
+        # 如果配置文件存在，加载配置以获取端口号
+        if config_manager.config_exists():
+            try:
+                config_manager.load_config()
+                config = config_manager.get_config()
+                host = config.web_host
+                port = config.web_port
+            except Exception as e:
+                logger.warning(f"配置加载失败，使用默认端口: {e}")
+                host = '0.0.0.0'
+                port = 8080
+        else:
+            # 配置文件不存在，使用默认端口
+            logger.info("配置文件不存在，将进入初始化页面")
+            host = '0.0.0.0'
+            port = 8080
+
+        run_web_server(host=host, port=port)
     else:
-        # 命令行模式：直接运行监控引擎
+        # 命令行模式：需要配置文件
+        # 检查配置文件是否存在
+        if not config_manager.config_exists():
+            logger.error("配置文件不存在，请先运行初始化或通过Web界面配置")
+            logger.info("运行 'python main.py run --web' 启动Web界面进行配置")
+            return
+
+        # 加载配置
+        try:
+            config_manager.load_config()
+        except Exception as e:
+            logger.error(f"配置文件加载失败: {e}")
+            return
+
+        # 直接运行监控引擎
         logger.info("启动命令行模式...")
         monitor_engine = MonitorEngine(config_manager)
         monitor_engine.run()

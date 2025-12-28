@@ -8,6 +8,8 @@ from typing import List, Dict, Any, Optional
 from rules.base_rule import BaseViolationRule, ViolationEvent
 from rules.multi_person_rule import MultiPersonRule
 from rules.warning_light_rule import WarningLightRule
+from rules.person_in_area_rule import PersonInAreaRule
+from rules.squat_rule import SquatRule
 from core.detector import DetectionResult
 from core.tracker import ObjectTracker
 
@@ -49,12 +51,22 @@ class ViolationDetector:
                 rule = MultiPersonRule(enabled=enabled, parameters=parameters)
                 self.rules.append(rule)
                 logger.info(f"加载规则: {rule.get_rule_description()}")
-            
+
             elif rule_name == 'warning_light':
                 rule = WarningLightRule(enabled=enabled, parameters=parameters)
                 self.rules.append(rule)
                 logger.info(f"加载规则: {rule.get_rule_description()}")
-            
+
+            elif rule_name == 'squat':
+                rule = SquatRule(enabled=enabled, parameters=parameters)
+                self.rules.append(rule)
+                logger.info(f"加载规则: {rule.get_rule_description()}")
+
+            elif rule_name == 'person_in_area':
+                rule = PersonInAreaRule(enabled=enabled, parameters=parameters)
+                self.rules.append(rule)
+                logger.info(f"加载规则: {rule.get_rule_description()}")
+
             else:
                 logger.warning(f"未知的规则类型: {rule_name}")
     
@@ -72,30 +84,30 @@ class ViolationDetector:
                          door_tracker, door_area: tuple, warning_light_area: tuple) -> List[ViolationEvent]:
         """
         检测违规行为
-        
+
         Args:
             door_id: 门编号
-            detections: 检测结果列表
+            detections: 检测结果列表(已包含track_id)
             door_tracker: 门跟踪器
             door_area: 门区域坐标
             warning_light_area: 警示灯区域坐标
-            
+
         Returns:
             违规事件列表
         """
         violations = []
-        
+
         # 检查门是否开启
         door_is_open = self._check_door_open(detections, door_area)
-        
+
         # 检查警示灯是否开启
         warning_light_detected = self._check_warning_light(detections, warning_light_area)
-        
+
         # 获取通过人数
         passing_count = door_tracker.get_passing_count() if door_tracker else 0
         entering_count = door_tracker.entering_count if door_tracker else 0
         leaving_count = door_tracker.leaving_count if door_tracker else 0
-        
+
         # 构建检查上下文
         context = {
             'door_id': door_id,
@@ -104,9 +116,10 @@ class ViolationDetector:
             'passing_count': passing_count,
             'entering_count': entering_count,
             'leaving_count': leaving_count,
-            'detections': detections
+            'detections': detections,
+            'door_area': door_area  # 添加门区域信息
         }
-        
+
         # 遍历所有启用的规则进行检查
         for rule in self.rules:
             if rule.is_enabled():
@@ -115,25 +128,73 @@ class ViolationDetector:
                     violations.append(violation)
                     self.violation_history.append(violation)
                     logger.warning(f"检测到违规: {violation.violation_type} - {violation.details.get('description', '')}")
-        
+
         return violations
-    
+
+    def detect_violations_global(self, detections: List[DetectionResult]) -> List[ViolationEvent]:
+        """
+        全局违规检测(不依赖门配置)
+
+        用于仅检测识别区域内是否有人的场景,不需要门和跟踪器
+
+        Args:
+            detections: 检测结果列表(已包含track_id)
+
+        Returns:
+            违规事件列表
+        """
+        logger.info(f"[全局] 开始违规检测,收到{len(detections)}个检测结果")
+
+        # 打印所有检测结果
+        for i, det in enumerate(detections):
+            logger.info(f"  - 检测{i}: class={det.class_name}, bbox={det.bbox}, confidence={det.confidence}, timestamp={det.frame_timestamp}")
+
+        violations = []
+
+        # 构建检查上下文(使用全局ID)
+        context = {
+            'door_id': 'global',
+            'door_is_open': False,
+            'warning_light_detected': False,
+            'passing_count': 0,
+            'entering_count': 0,
+            'leaving_count': 0,
+            'detections': detections
+        }
+
+        # 遍历所有启用的规则进行检查
+        for rule in self.rules:
+            if rule.is_enabled():
+                logger.info(f"  - 检查规则: {rule.rule_name}")
+                violation = rule.check_violation(context)
+                if violation:
+                    violations.append(violation)
+                    self.violation_history.append(violation)
+                    logger.warning(f"[全局]检测到违规: {violation.violation_type} - {violation.details.get('description', '')}")
+
+        return violations
+
     def _check_door_open(self, detections: List[DetectionResult], door_area: tuple) -> bool:
         """
         检查门是否开启
-        
+
         Args:
             detections: 检测结果列表
             door_area: 门区域坐标
-            
+
         Returns:
             门是否开启
         """
         # 检查门区域内是否检测到"door_open"类别
+        # 使用重叠率阈值来判断(至少20%的重叠)
+        overlap_threshold = 0.2
+
         for detection in detections:
             if detection.class_name == 'door_open':
-                # 检查检测框是否与门区域有交集
-                if self._boxes_intersect(detection.bbox, door_area):
+                # 计算检测框与门区域的重叠率
+                overlap_ratio = self._calculate_overlap_ratio(detection.bbox, door_area)
+                if overlap_ratio >= overlap_threshold:
+                    logger.debug(f"检测到门开启 - 重叠率: {overlap_ratio:.2f}")
                     return True
         return False
     
@@ -157,21 +218,54 @@ class ViolationDetector:
                     return True
         return False
     
-    def _boxes_intersect(self, box1: tuple, box2: tuple) -> bool:
+    def _calculate_overlap_ratio(self, box1: tuple, box2: tuple) -> float:
         """
-        判断两个矩形框是否相交
-        
+        计算两个矩形框的重叠率(IoU - Intersection over Union)
+
         Args:
             box1: 矩形框1 (x1, y1, x2, y2)
             box2: 矩形框2 (x1, y1, x2, y2)
-            
+
         Returns:
-            是否相交
+            重叠率(0-1之间)
         """
         x1_1, y1_1, x2_1, y2_1 = box1
         x1_2, y1_2, x2_2, y2_2 = box2
-        
-        return not (x2_1 < x1_2 or x1_1 > x2_2 or y2_1 < y1_2 or y1_1 > y2_2)
+
+        # 计算交集区域
+        x1_inter = max(x1_1, x1_2)
+        y1_inter = max(y1_1, y1_2)
+        x2_inter = min(x2_1, x2_2)
+        y2_inter = min(y2_1, y2_2)
+
+        # 如果没有交集
+        if x2_inter < x1_inter or y2_inter < y1_inter:
+            return 0.0
+
+        # 计算交集面积
+        inter_area = (x2_inter - x1_inter) * (y2_inter - y1_inter)
+
+        # 计算并集面积
+        box1_area = (x2_1 - x1_1) * (y2_1 - y1_1)
+        box2_area = (x2_2 - x1_2) * (y2_2 - y1_2)
+        union_area = box1_area + box2_area - inter_area
+
+        # 计算IoU
+        iou = inter_area / union_area if union_area > 0 else 0.0
+        return iou
+
+    def _boxes_intersect(self, box1: tuple, box2: tuple) -> bool:
+        """
+        判断两个矩形框是否相交
+
+        Args:
+            box1: 矩形框1 (x1, y1, x2, y2)
+            box2: 矩形框2 (x1, y1, x2, y2)
+
+        Returns:
+            是否相交
+        """
+        return self._calculate_overlap_ratio(box1, box2) > 0
     
     def get_violation_history(self, limit: int = 100) -> List[Dict[str, Any]]:
         """

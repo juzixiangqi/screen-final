@@ -161,58 +161,78 @@ class CameraSource(VideoSource):
 
 class FileSource(VideoSource):
     """本地文件视频源"""
-    
+
     def __init__(self, source_path: str):
         """
         初始化文件视频源
-        
+
         Args:
             source_path: 视频文件路径
         """
         super().__init__(source_path)
         self.total_frames: int = 0
         self.current_frame: int = 0
+        self._last_read_time: float = 0.0  # 上次读取时间戳
+        self._start_time: float = 0.0  # 视频开始播放的时间
     
     def open(self) -> bool:
         """
         打开视频文件
-        
+
         Returns:
             是否成功打开
         """
         try:
             self.cap = cv2.VideoCapture(self.source_path)
-            
+
             if self.cap.isOpened():
                 self.fps = self.cap.get(cv2.CAP_PROP_FPS)
                 self.frame_width = int(self.cap.get(cv2.CAP_PROP_FRAME_WIDTH))
                 self.frame_height = int(self.cap.get(cv2.CAP_PROP_FRAME_HEIGHT))
                 self.total_frames = int(self.cap.get(cv2.CAP_PROP_FRAME_COUNT))
                 self.is_opened = True
+                self._start_time = time.time()  # 记录开始时间
+                self._last_read_time = time.time()
                 logger.info(f"成功打开视频文件: {self.source_path}")
                 logger.info(f"分辨率: {self.frame_width}x{self.frame_height}, FPS: {self.fps}, 总帧数: {self.total_frames}")
                 return True
             else:
                 logger.error(f"无法打开视频文件: {self.source_path}")
                 return False
-        
+
         except Exception as e:
             logger.error(f"打开视频文件失败: {e}")
             return False
     
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
-        读取一帧视频
-        
+        读取一帧视频,按照原始帧率控制播放速度
+
         Returns:
             (是否成功, 帧数据, 时间戳)
         """
         if not self.is_opened or self.cap is None:
             return False, None, 0.0
-        
+
         try:
+            # 帧率控制: 根据视频原始FPS控制读取速度
+            if self.fps > 0:
+                current_time = time.time()
+                # 计算距离上次读取的时间间隔
+                elapsed = current_time - self._last_read_time
+                # 计算应该的帧间隔时间
+                frame_interval = 1.0 / self.fps
+
+                # 如果间隔时间不够,等待
+                if elapsed < frame_interval:
+                    sleep_time = frame_interval - elapsed
+                    time.sleep(sleep_time)
+
+                # 更新读取时间
+                self._last_read_time = time.time()
+
             ret, frame = self.cap.read()
-            
+
             if ret:
                 self.current_frame += 1
                 # 计算时间戳（基于帧号和FPS）
@@ -221,7 +241,7 @@ class FileSource(VideoSource):
             else:
                 logger.info("视频文件已读取完毕")
                 return False, None, 0.0
-        
+
         except Exception as e:
             logger.error(f"读取帧失败: {e}")
             return False, None, 0.0

@@ -56,7 +56,7 @@ class SystemConfig(BaseModel):
     
     # 检测参数
     detection_confidence: float = Field(default=0.5, description="YOLO检测置信度阈值")
-    detection_fps: int = Field(default=10, description="检测帧率")
+    detection_fps: int = Field(default=-1, description="检测帧率（-1表示全速运行，0表示不限制，>0表示指定fps）")
     
     # 跟踪参数
     tracking_max_age: int = Field(default=30, description="跟踪对象最大丢失帧数")

@@ -15,24 +15,26 @@ logger = logging.getLogger(__name__)
 
 class DetectionResult:
     """检测结果数据类"""
-    
-    def __init__(self, class_id: int, class_name: str, bbox: Tuple[int, int, int, int], 
-                 confidence: float, frame_timestamp: float):
+
+    def __init__(self, class_id: int, class_name: str, bbox: Tuple[int, int, int, int],
+                 confidence: float, frame_timestamp: float, track_id: Optional[int] = None):
         """
         初始化检测结果
-        
+
         Args:
             class_id: 类别ID
             class_name: 类别名称
             bbox: 边界框坐标(x1, y1, x2, y2)
             confidence: 置信度
             frame_timestamp: 帧时间戳
+            track_id: 跟踪ID(由跟踪器分配)
         """
         self.class_id = class_id
         self.class_name = class_name
         self.bbox = bbox
         self.confidence = confidence
         self.frame_timestamp = frame_timestamp
+        self.track_id = track_id  # 跟踪ID,初始为None,由tracker分配
     
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
@@ -41,7 +43,8 @@ class DetectionResult:
             'class_name': self.class_name,
             'bbox': self.bbox,
             'confidence': self.confidence,
-            'frame_timestamp': self.frame_timestamp
+            'frame_timestamp': self.frame_timestamp,
+            'track_id': self.track_id
         }
     
     def get_center(self) -> Tuple[int, int]:
@@ -54,9 +57,12 @@ class YOLODetector:
     """YOLO检测器"""
     
     # 类别名称映射
+    # 注意: 这些类别ID必须与您的自定义训练模型匹配
+    # 如果使用标准YOLOv8 COCO模型，class_id=0是person
+    # 如果使用自定义训练的模型，请根据您的训练类别修改此处映射
     CLASS_NAMES = {
-        0: "door_open",      # 门（开启状态）
-        1: "person",         # 人员
+        0: "person",         # 人员
+        1: "door_open",      # 门（开启状态）
         2: "warning_light"   # 警示灯（开启状态）
     }
     
@@ -108,62 +114,70 @@ class YOLODetector:
                timestamp: float = 0.0) -> List[DetectionResult]:
         """
         对视频帧进行目标检测
-        
+
         Args:
             frame: 视频帧
             detection_area: 检测区域(x1, y1, x2, y2)，None表示全图检测
             timestamp: 帧时间戳
-            
+
         Returns:
             检测结果列表
         """
         if self.model is None:
             logger.error("模型未加载")
             return []
-        
+
         try:
             # 如果指定了检测区域，裁剪图像
             roi_offset_x, roi_offset_y = 0, 0
             if detection_area is not None:
                 x1, y1, x2, y2 = detection_area
+                logger.debug(f"YOLO检测: 裁剪区域 ({x1},{y1})-({x2},{y2}), 原始帧大小={frame.shape}")
                 frame = frame[y1:y2, x1:x2]
                 roi_offset_x, roi_offset_y = x1, y1
-            
+
             # 进行检测 - 使用half精度加速（如果是GPU）
             results = self.model(
-                frame, 
-                conf=self.confidence_threshold, 
+                frame,
+                conf=self.confidence_threshold,
                 verbose=False,
                 device=self.device
             )
-            
+
+            logger.info(f"YOLO检测完成: 收到{len(results)}个result对象")
+
             # 解析检测结果 - 批量处理减少GPU-CPU传输次数
             detections = []
             for result in results:
                 boxes = result.boxes
                 if len(boxes) == 0:
+                    logger.debug("  - result中没有boxes")
                     continue
-                
+
+                logger.info(f"  - result包含{len(boxes)}个检测框")
+
                 # 批量转换到CPU，减少同步次数
                 xyxy_all = boxes.xyxy.cpu().numpy()
                 cls_all = boxes.cls.cpu().numpy()
                 conf_all = boxes.conf.cpu().numpy()
-                
+
                 for i in range(len(boxes)):
                     # 获取边界框坐标
-                    x1, y1, x2, y2 = xyxy_all[i]
-                    
+                    x1_raw, y1_raw, x2_raw, y2_raw = xyxy_all[i]
+
                     # 调整坐标（如果进行了ROI裁剪）
-                    x1 = int(x1) + roi_offset_x
-                    y1 = int(y1) + roi_offset_y
-                    x2 = int(x2) + roi_offset_x
-                    y2 = int(y2) + roi_offset_y
-                    
+                    x1 = int(x1_raw) + roi_offset_x
+                    y1 = int(y1_raw) + roi_offset_y
+                    x2 = int(x2_raw) + roi_offset_x
+                    y2 = int(y2_raw) + roi_offset_y
+
                     # 获取类别和置信度
                     class_id = int(cls_all[i])
                     confidence = float(conf_all[i])
                     class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
-                    
+
+                    logger.info(f"    - 检测{i}: class_id={class_id}, class_name={class_name}, confidence={confidence:.2f}, bbox=({x1},{y1})-({x2},{y2})")
+
                     # 创建检测结果对象
                     detection = DetectionResult(
                         class_id=class_id,
@@ -173,11 +187,14 @@ class YOLODetector:
                         frame_timestamp=timestamp
                     )
                     detections.append(detection)
-            
+
+            logger.info(f"YOLO检测返回: {len(detections)}个检测结果")
             return detections
-        
+
         except Exception as e:
             logger.error(f"检测失败: {e}")
+            import traceback
+            traceback.print_exc()
             return []
     
     def filter_by_class(self, detections: List[DetectionResult], 

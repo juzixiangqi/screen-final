@@ -57,12 +57,40 @@ class VideoBuffer:
     def get_buffer_frames(self) -> list:
         """
         获取缓冲区中的所有帧
-        
+
         Returns:
             帧列表，每个元素为(frame, timestamp)
         """
         with self.lock:
             return list(self.buffer)
+
+    def get_frames_around_timestamp(self, target_timestamp: float, pre_seconds: float, post_seconds: float) -> list:
+        """
+        获取指定时间戳周围的视频帧
+
+        Args:
+            target_timestamp: 目标时间戳
+            pre_seconds: 目标时间之前的秒数
+            post_seconds: 目标时间之后的秒数
+
+        Returns:
+            帧列表，每个元素为(frame, timestamp)
+        """
+        with self.lock:
+            if not self.buffer:
+                return []
+
+            # 计算时间范围
+            start_time = target_timestamp - pre_seconds
+            end_time = target_timestamp + post_seconds
+
+            # 筛选在时间范围内的帧
+            selected_frames = []
+            for frame, timestamp in self.buffer:
+                if start_time <= timestamp <= end_time:
+                    selected_frames.append((frame, timestamp))
+
+            return selected_frames
     
     def clear(self) -> None:
         """清空缓冲区"""
@@ -113,47 +141,58 @@ class VideoSaver:
                             fps: float = 30.0) -> Optional[str]:
         """
         保存违规视频
-        
+
         Args:
             frames: 帧列表，每个元素为(frame, timestamp)
             door_id: 门编号
             violation_type: 违规类型
             fps: 视频帧率
-            
+
         Returns:
             保存的文件路径，失败返回None
         """
         if not frames:
             logger.warning("没有帧可保存")
             return None
-        
+
         try:
-            # 生成文件名
-            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S")
-            filename = f"violation_{door_id}_{violation_type}_{timestamp_str}.mp4"
+            # 违规类型标识映射（少于4个大写字母）
+            violation_prefix_map = {
+                'multi_person': 'MP',    # Multi-Person
+                'warning_light': 'WL',   # Warning Light
+                'squat': 'SQ',           # Squat
+                'person_in_area': 'PA'   # Person in Area
+            }
+
+            # 获取违规类型标识
+            violation_prefix = violation_prefix_map.get(violation_type, 'VI')
+
+            # 生成文件名: 标识_门编号_时间戳.mp4
+            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # 包含毫秒
+            filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
             filepath = os.path.join(self.output_path, filename)
-            
+
             # 获取第一帧的尺寸
             first_frame = frames[0][0]
             height, width = first_frame.shape[:2]
-            
+
             # 创建VideoWriter
             fourcc = cv2.VideoWriter_fourcc(*'mp4v')
             out = cv2.VideoWriter(filepath, fourcc, fps, (width, height))
-            
+
             if not out.isOpened():
                 logger.error("无法创建视频写入器")
                 return None
-            
+
             # 写入所有帧
             for frame, _ in frames:
                 out.write(frame)
-            
+
             out.release()
             logger.info(f"违规视频已保存: {filepath}")
-            
+
             return filepath
-        
+
         except Exception as e:
             logger.error(f"保存违规视频失败: {e}")
             return None
@@ -224,14 +263,53 @@ class BufferManager:
     def save_violation_async(self, door_id: str, violation_type: str) -> None:
         """
         异步保存违规视频
-        
+
         Args:
             door_id: 门编号
             violation_type: 违规类型
         """
         frames = self.video_buffer.get_buffer_frames()
         self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
-    
+
+    def save_violation_with_timestamp(self, door_id: str, violation_type: str,
+                                     target_timestamp: float, pre_seconds: float,
+                                     post_seconds: float) -> Optional[str]:
+        """
+        根据时间戳保存违规视频（保存指定时间范围内的帧）
+
+        Args:
+            door_id: 门编号
+            violation_type: 违规类型
+            target_timestamp: 目标时间戳
+            pre_seconds: 目标时间之前的秒数
+            post_seconds: 目标时间之后的秒数
+
+        Returns:
+            保存的文件路径，失败返回None
+        """
+        frames = self.video_buffer.get_frames_around_timestamp(
+            target_timestamp, pre_seconds, post_seconds
+        )
+        return self.video_saver.save_violation_video(frames, door_id, violation_type, self.fps)
+
+    def save_violation_with_timestamp_async(self, door_id: str, violation_type: str,
+                                           target_timestamp: float, pre_seconds: float,
+                                           post_seconds: float) -> None:
+        """
+        根据时间戳异步保存违规视频
+
+        Args:
+            door_id: 门编号
+            violation_type: 违规类型
+            target_timestamp: 目标时间戳
+            pre_seconds: 目标时间之前的秒数
+            post_seconds: 目标时间之后的秒数
+        """
+        frames = self.video_buffer.get_frames_around_timestamp(
+            target_timestamp, pre_seconds, post_seconds
+        )
+        self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+
     def get_buffer_status(self) -> dict:
         """
         获取缓冲区状态

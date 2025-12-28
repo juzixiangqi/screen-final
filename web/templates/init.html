@@ -98,6 +98,51 @@
         .delete-btn:hover {
             background-color: #ff7875;
         }
+        .rule-item {
+            padding: 15px;
+            margin: 10px 0;
+            background: #fafafa;
+            border: 1px solid #d9d9d9;
+            border-radius: 6px;
+            transition: all 0.3s;
+        }
+        .rule-item:hover {
+            border-color: #1890ff;
+            box-shadow: 0 2px 8px rgba(24, 144, 255, 0.2);
+        }
+        .rule-item.selected {
+            border-color: #52c41a;
+            background: #f6ffed;
+        }
+        .rule-header {
+            display: flex;
+            align-items: center;
+            gap: 12px;
+            margin-bottom: 8px;
+        }
+        .rule-checkbox {
+            width: 20px;
+            height: 20px;
+            cursor: pointer;
+        }
+        .rule-name {
+            font-size: 16px;
+            font-weight: bold;
+            flex: 1;
+        }
+        .rule-description {
+            font-size: 14px;
+            color: #666;
+            margin-left: 32px;
+            line-height: 1.6;
+        }
+        .rule-params {
+            margin-left: 32px;
+            margin-top: 10px;
+            padding: 10px;
+            background: white;
+            border-radius: 4px;
+        }
         .instruction {
             background-color: #e6f7ff;
             border-left: 4px solid #1890ff;
@@ -176,7 +221,7 @@
         </div>
         
         <div class="progress-bar">
-            <div class="progress-fill" id="progress" style="width: 0%">步骤 0/5</div>
+            <div class="progress-fill" id="progress" style="width: 0%">步骤 0/6</div>
         </div>
 
         <!-- 步骤1: 视频源配置 -->
@@ -219,11 +264,33 @@
             </div>
         </div>
 
-        <!-- 步骤3: 标注门区域 -->
+        <!-- 步骤3: 选择违规检测规则 -->
         <div class="step" id="step3" style="display:none;">
-            <div class="step-title">步骤 3: 标注门区域</div>
+            <div class="step-title">步骤 3: 选择违规检测规则</div>
             <div class="instruction">
-                💡 依次标注每个门的位置。请先框选门区域，然后框选对应的警示灯区域
+                💡 勾选需要启用的违规检测规则。不同的视频可能需要检测不同的违规类型
+            </div>
+            <div id="violation-rules-list">
+                <!-- 违规规则列表将动态生成 -->
+            </div>
+            <div>
+                <button onclick="backToDetectionArea()">返回上一步</button>
+                <button onclick="finishRuleSelection()">确认规则选择</button>
+            </div>
+        </div>
+
+        <!-- 步骤4: 标注门区域和警示灯区域 -->
+        <div class="step" id="step4" style="display:none;">
+            <div class="step-title">步骤 4: 标注门区域和警示灯区域</div>
+            <div class="instruction" id="door-annotation-instruction">
+                💡 根据选择的规则标注相应区域
+            </div>
+            <div id="required-annotations-hint" style="margin: 10px 0; padding: 10px; background: #fffbe6; border-left: 4px solid #faad14;">
+                <!-- 动态显示哪些标注是必需的 -->
+            </div>
+            <div>
+                <label><input type="checkbox" id="annotate-door-area" onchange="updateAnnotationHint()"> 标注门区域</label>
+                <label style="margin-left: 20px;"><input type="checkbox" id="annotate-warning-light" onchange="updateAnnotationHint()"> 标注警示灯区域</label>
             </div>
             <div>当前标注: <span id="current-annotation-type">门区域</span></div>
             <div id="canvas-container-doors">
@@ -233,13 +300,16 @@
             <div>
                 <button onclick="clearCurrentDoorAnnotation()">清除当前标注</button>
                 <button onclick="addNextDoor()" id="add-door-btn">添加下一个门</button>
-                <button onclick="finishDoorAnnotation()">完成所有门标注</button>
+                <button onclick="finishDoorAnnotation()">完成标注</button>
+            </div>
+            <div>
+                <button onclick="backToRuleSelection()" style="margin-top: 10px;">返回规则选择</button>
             </div>
         </div>
 
-        <!-- 步骤4: 确认配置 -->
-        <div class="step" id="step4" style="display:none;">
-            <div class="step-title">步骤 4: 确认配置信息</div>
+        <!-- 步骤5: 确认配置 -->
+        <div class="step" id="step5" style="display:none;">
+            <div class="step-title">步骤 5: 确认配置信息</div>
             <div id="config-summary"></div>
             <div>
                 <button onclick="saveConfiguration()">保存配置并启动系统</button>
@@ -247,8 +317,8 @@
             </div>
         </div>
 
-        <!-- 步骤5: 完成 -->
-        <div class="step" id="step5" style="display:none;">
+        <!-- 步骤6: 完成 -->
+        <div class="step" id="step6" style="display:none;">
             <div class="step-title">✅ 初始化完成</div>
             <p>配置已成功保存！</p>
             <button onclick="goToMonitor()">进入监控页面</button>

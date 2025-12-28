@@ -234,44 +234,55 @@ class ObjectTracker:
     def update(self, detections: List, frame: np.ndarray) -> List[TrackedObject]:
         """
         更新跟踪
-        
+
         Args:
             detections: 检测结果列表
             frame: 当前帧
-            
+
         Returns:
             跟踪对象列表
         """
         # 准备DeepSORT输入格式
         # DeepSORT期望格式: [([x1, y1, w, h], confidence, class_name), ...]
         detection_list = []
-        for det in detections:
+        det_index_map = []  # 记录detection的索引,用于回填track_id
+
+        for idx, det in enumerate(detections):
             if det.class_name == 'person':  # 只跟踪人员
                 x1, y1, x2, y2 = det.bbox
                 w = x2 - x1
                 h = y2 - y1
                 detection_list.append(([x1, y1, w, h], det.confidence, det.class_name))
-        
+                det_index_map.append(idx)
+
         # 执行跟踪
         tracks = self.tracker.update_tracks(detection_list, frame=frame)
-        
-        # 转换为TrackedObject
+
+        # 转换为TrackedObject并回填track_id到原始detections
         tracked_objects = []
-        for track in tracks:
+        track_to_det_map = {}  # track_id -> detection index映射
+
+        for i, track in enumerate(tracks):
             if not track.is_confirmed():
                 continue
-            
+
             track_id = track.track_id
             ltrb = track.to_ltrb()
             x1, y1, x2, y2 = int(ltrb[0]), int(ltrb[1]), int(ltrb[2]), int(ltrb[3])
-            
+
             tracked_obj = TrackedObject(track_id, 'person', (x1, y1, x2, y2))
             tracked_objects.append(tracked_obj)
-        
+
+            # 回填track_id到原始detection(如果有对应关系)
+            if i < len(det_index_map):
+                det_idx = det_index_map[i]
+                detections[det_idx].track_id = track_id
+                track_to_det_map[track_id] = det_idx
+
         # 更新各个门的跟踪状态
         for door_tracker in self.door_trackers.values():
             door_tracker.update_tracking(tracked_objects)
-        
+
         return tracked_objects
     
     def get_door_tracker(self, door_id: str) -> Optional[DoorTracker]:

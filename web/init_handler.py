@@ -9,8 +9,8 @@ import cv2
 import numpy as np
 from typing import Dict, Any, List, Optional
 from config.config_manager import (
-    ConfigManager, SystemConfig, DetectionArea, 
-    DoorConfig, VideoSourceConfig
+    ConfigManager, SystemConfig, DetectionArea,
+    DoorConfig, VideoSourceConfig, ViolationRuleConfig
 )
 
 
@@ -117,14 +117,26 @@ class InitHandler:
                     )
                 )
                 doors.append(door_config)
-            
+
+            # 处理违规规则配置
+            violation_rules = []
+            if 'violation_rules' in config_data and config_data['violation_rules']:
+                for rule_data in config_data['violation_rules']:
+                    rule_config = ViolationRuleConfig(
+                        rule_name=rule_data['rule_name'],
+                        enabled=rule_data.get('enabled', True),
+                        parameters=rule_data.get('parameters', {})
+                    )
+                    violation_rules.append(rule_config)
+
             # 创建系统配置
             system_config = SystemConfig(
                 detection_area=detection_area,
                 doors=doors,
                 video_source=video_source,
                 violation_video_path=config_data.get('violation_video_path', 'data/violations'),
-                model_path=config_data.get('model_path', 'models/yolo_model.pt')
+                model_path=config_data.get('model_path', 'models/yolo_model.pt'),
+                violation_rules=violation_rules if violation_rules else SystemConfig.model_fields['violation_rules'].default
             )
             
             # 保存配置
