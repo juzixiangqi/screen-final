@@ -63,7 +63,8 @@ class YOLODetector:
     CLASS_NAMES = {
         0: "person",         # 人员
         1: "door_open",      # 门（开启状态）
-        2: "warning_light"   # 警示灯（开启状态）
+        2: "warning_light",  # 警示灯（开启状态）
+        3: "squat"           # 违规动作（深蹲）
     }
     
     def __init__(self, model_path: str, confidence_threshold: float = 0.5, 

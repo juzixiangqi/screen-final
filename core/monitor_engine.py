@@ -493,16 +493,35 @@ class MonitorEngine:
                 cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 0, 255), 2
             )
         
-        # 绘制检测到的人物
+        # 绘制检测到的对象（人物、违规动作等）
         for det in detections:
             if hasattr(det, 'bbox'):
                 x1, y1, x2, y2 = map(int, det.bbox)
-                cv2.rectangle(annotated, (x1, y1), (x2, y2), (0, 165, 255), 2)
-                label = f"Person {det.confidence:.2f}" if hasattr(det, 'confidence') else "Person"
+                class_name = det.class_name if hasattr(det, 'class_name') else 'unknown'
+                confidence = det.confidence if hasattr(det, 'confidence') else 0.0
+                
+                # 根据类别设置不同的颜色和标签
+                if class_name == 'person':
+                    color = (0, 165, 255)  # 橙色
+                    label = f"Person {confidence:.2f}"
+                elif class_name == 'squat':
+                    color = (0, 0, 255)  # 红色 - 违规动作
+                    label = f"Squat {confidence:.2f}"
+                elif class_name == 'door_open':
+                    color = (0, 255, 0)  # 绿色
+                    label = f"Door {confidence:.2f}"
+                elif class_name == 'warning_light':
+                    color = (255, 0, 0)  # 蓝色
+                    label = f"Light {confidence:.2f}"
+                else:
+                    color = (128, 128, 128)  # 灰色
+                    label = f"{class_name} {confidence:.2f}"
+                
+                cv2.rectangle(annotated, (x1, y1), (x2, y2), color, 2)
                 cv2.putText(
                     annotated, label,
                     (x1, y1 - 10),
-                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 165, 255), 2
+                    cv2.FONT_HERSHEY_SIMPLEX, 0.5, color, 2
                 )
         
         # 绘制跟踪ID (tracked_objects 是 List[TrackedObject])

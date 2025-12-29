@@ -294,31 +294,92 @@ def get_violations():
 
 @app.route('/api/violations/video/<path:filename>', methods=['GET'])
 def get_violation_video(filename):
-    """获取/播放违规视频"""
+    """获取/播放违规视频，支持Range请求用于流媒体播放"""
     try:
         if not config_manager.config:
             # 尝试加载配置
             if config_manager.config_exists():
                 config_manager.load_config()
             else:
-                return jsonify({'success': False, 'message': '配置未加载'})
+                return jsonify({'success': False, 'message': '配置未加载'}), 400
         
-        video_path = os.path.join(config_manager.config.violation_video_path, filename)
+        # 获取违规视频存储路径
+        violation_video_path = config_manager.config.violation_video_path
+        
+        # 处理相对路径：转换为绝对路径
+        if not os.path.isabs(violation_video_path):
+            # 相对路径基于项目根目录
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            violation_video_path = os.path.join(project_root, violation_video_path)
+        
+        # 拼接完整的视频文件路径
+        video_path = os.path.join(violation_video_path, filename)
+        
+        logger.info(f"请求视频文件: {video_path}")
         
         if not os.path.exists(video_path):
-            return jsonify({'success': False, 'message': '视频文件不存在'})
+            logger.error(f"视频文件不存在: {video_path}")
+            return jsonify({'success': False, 'message': '视频文件不存在'}), 404
         
-        # 支持在线播放，设置mimetype为video/mp4
-        return send_file(
-            video_path, 
-            mimetype='video/mp4',
-            as_attachment=False,
-            download_name=filename
-        )
+        # 获取文件大小
+        file_size = os.path.getsize(video_path)
+        
+        # 检查是否有Range请求头
+        range_header = request.headers.get('Range')
+        
+        if range_header:
+            # 解析Range请求
+            byte_start, byte_end = 0, None
+            match = range_header.replace('bytes=', '').split('-')
+            if match[0]:
+                byte_start = int(match[0])
+            if len(match) > 1 and match[1]:
+                byte_end = int(match[1])
+            
+            if byte_end is None:
+                byte_end = file_size - 1
+            
+            content_length = byte_end - byte_start + 1
+            
+            # 创建部分内容响应
+            def generate_partial():
+                with open(video_path, 'rb') as f:
+                    f.seek(byte_start)
+                    remaining = content_length
+                    chunk_size = 1024 * 1024  # 1MB chunks
+                    while remaining > 0:
+                        read_size = min(chunk_size, remaining)
+                        data = f.read(read_size)
+                        if not data:
+                            break
+                        remaining -= len(data)
+                        yield data
+            
+            response = Response(
+                generate_partial(),
+                status=206,
+                mimetype='video/mp4',
+                direct_passthrough=True
+            )
+            response.headers['Content-Range'] = f'bytes {byte_start}-{byte_end}/{file_size}'
+            response.headers['Accept-Ranges'] = 'bytes'
+            response.headers['Content-Length'] = content_length
+            response.headers['Content-Type'] = 'video/mp4'
+            return response
+        else:
+            # 没有Range请求，返回完整文件
+            return send_file(
+                video_path, 
+                mimetype='video/mp4',
+                as_attachment=False,
+                download_name=filename
+            )
     
     except Exception as e:
         logger.error(f"获取违规视频失败: {e}")
-        return jsonify({'success': False, 'message': str(e)})
+        import traceback
+        traceback.print_exc()
+        return jsonify({'success': False, 'message': str(e)}), 500
 
 
 # === 配置相关API ===

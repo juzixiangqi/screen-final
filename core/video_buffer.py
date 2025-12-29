@@ -128,6 +128,12 @@ class VideoSaver:
             video_codec: 视频编码格式
             video_quality: 视频质量（CRF值）
         """
+        # 处理相对路径：转换为绝对路径
+        if not os.path.isabs(output_path):
+            # 相对路径基于项目根目录
+            project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
+            output_path = os.path.join(project_root, output_path)
+        
         self.output_path = output_path
         self.video_codec = video_codec
         self.video_quality = video_quality

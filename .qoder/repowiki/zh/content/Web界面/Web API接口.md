@@ -64,7 +64,7 @@ T2 --> A
 - [core/monitor_engine.py](file://core/monitor_engine.py#L27-L266)
 - [core/violation_detector.py](file://core/violation_detector.py#L1-L191)
 - [core/video_buffer.py](file://core/video_buffer.py#L1-L200)
-- [config/config_manager.py](file://config/config_manager.py#L1-L246)
+- [config/config_manager.py](file://config/config_manager.py#L100-L246)
 - [web/templates/monitor.html](file://web/templates/monitor.html#L118-L236)
 - [web/templates/violations.html](file://web/templates/violations.html#L57-L103)
 

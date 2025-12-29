@@ -8,11 +8,14 @@
 - ✅ **实时违规检测**：
   - 多人通行检测：门开启时同时通过人数超过阈值触发
   - 警示灯闪烁检测：连续检测到警示灯开启状态触发
+  - **违规动作检测**：检测识别区域内的违规动作（如深蹲squat）
+  - 识别区域有人检测：检测指定区域内是否有人员存在
 - ✅ **智能视频缓冲**：维护10秒循环缓冲区，违规时自动保存前10秒视频
 - ✅ **灵活标注初始化**：首次运行时通过Web界面进行可视化区域标注
 - ✅ **模板化架构**：采用策略模式，易于扩展新的违规规则
 - ✅ **多种运行模式**：支持Web界面和命令行两种运行方式
 - ✅ **视频源支持**：同时支持实时摄像头流(RTSP/HTTP)和本地视频文件
+- ✅ **流媒体播放**：支持HTTP Range请求，违规视频可在浏览器中流畅播放和拖动进度条
 
 ## 🏗️ 系统架构
 
@@ -88,11 +91,14 @@ pip install -e .
 
 | 类别ID | 类别名称 | 说明 |
 |-------|---------|------|
-| 0 | door_open | 门（开启状态） |
-| 1 | person | 人员 |
+| 0 | person | 人员 |
+| 1 | door_open | 门（开启状态） |
 | 2 | warning_light | 警示灯（开启状态） |
+| 3 | squat | 违规动作（深蹲） |
 
 将模型文件放置在`models/`目录下，例如：`models/yolo_model.pt`
+
+> **注意**：类别ID必须与您的YOLO模型训练类别一致。如果类别ID不同，请修改`core/detector.py`中的`CLASS_NAMES`映射。
 
 ### 4. 首次运行（初始化配置）
 
@@ -206,7 +212,9 @@ screenFinal/
 │   ├── __init__.py
 │   ├── base_rule.py          # 违规规则基类
 │   ├── multi_person_rule.py  # 多人通行规则
-│   └── warning_light_rule.py # 警示灯闪烁规则
+│   ├── warning_light_rule.py # 警示灯闪烁规则
+│   ├── squat_rule.py         # 违规动作检测规则
+│   └── person_in_area_rule.py # 识别区域有人规则
 ├── web/                       # Web界面模块
 │   ├── __init__.py
 │   ├── app.py                # Flask后端API
@@ -261,7 +269,40 @@ screenFinal/
    ```
 4. 观察命令行输出的检测结果
 
-### 场景3：添加新的违规规则
+### 场景3：启用违规动作检测
+
+**需求**：检测监控区域内的违规动作（如深蹲）
+
+**配置**：
+
+1. 准备包含`squat`类别的YOLO模型
+
+2. 在`config.json`中启用squat规则：
+
+```json
+{
+  "violation_rules": [
+    {
+      "rule_name": "squat",
+      "enabled": true,
+      "parameters": {}
+    }
+  ]
+}
+```
+
+3. 运行监控系统：
+
+```bash
+python main.py run --web
+```
+
+**效果**：
+- 检测到squat动作时自动触发违规
+- 每个动作仅触发一次（防止重复报警）
+- 自动保存违规前后2秒视频
+
+### 场景4：添加新的违规规则
 
 **需求**：新增"逗留时间过长"违规规则
 
@@ -355,6 +396,15 @@ elif rule_name == 'loitering':
 | multi_person_threshold | 多人通行阈值 | 1 |
 | warning_light_min_frames | 警示灯连续检测帧数 | 3 |
 
+### 支持的违规规则
+
+| 规则名称 | 说明 | 对应视频前缀 |
+|---------|------|------------|
+| multi_person | 多人通行检测，门开启时同时通过人数超过阈值触发 | MP |
+| warning_light | 警示灯检测，连续检测到警示灯开启状态触发 | WL |
+| squat | 违规动作检测，检测到深蹲等违规动作触发 | SQ |
+| person_in_area | 识别区域有人检测，检测到指定区域内有人员触发 | PA |
+
 ### Web参数
 
 | 参数名 | 说明 | 默认值 |
@@ -413,6 +463,44 @@ elif rule_name == 'loitering':
 - 确认端口8080未被占用
 - 检查防火墙设置
 - 尝试使用`127.0.0.1:8080`而非`localhost:8080`
+
+### 6. 违规视频无法播放
+
+**问题**：在违规记录页面点击播放视频时无法播放
+
+**解决方案**：
+- 确保视频文件存在于`data/violations/`目录中
+- 检查浏览器控制台是否有错误信息
+- 确认视频文件格式为MP4（H.264编码）
+- 系统已支持HTTP Range请求，支持视频进度条拖动
+
+**技术说明**：违规视频通过后端API（`/api/violations/video/<filename>`）提供流媒体服务，支持分段传输和在线播放。
+
+## 🔗 API接口说明
+
+### 监控控制API
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/monitor/start` | POST | 启动监控 |
+| `/api/monitor/stop` | POST | 停止监控 |
+| `/api/monitor/status` | GET | 获取监控状态 |
+| `/api/monitor/video_feed` | GET | MJPEG视频流 |
+
+### 违规记录API
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/violations/list` | GET | 获取违规记录列表 |
+| `/api/violations/video/<filename>` | GET | 流媒体播放违规视频（支持Range请求） |
+
+### 配置API
+
+| 接口 | 方法 | 说明 |
+|------|------|------|
+| `/api/config` | GET | 获取系统配置 |
+| `/api/config` | PUT | 更新系统配置 |
+| `/api/system/gpu_status` | GET | 获取GPU状态 |
 
 ## 📊 性能优化建议
 

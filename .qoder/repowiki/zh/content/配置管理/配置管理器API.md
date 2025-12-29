@@ -13,6 +13,13 @@
 - [web/init_handler.py](file://web/init_handler.py)
 </cite>
 
+## 更新摘要
+**已做更改**
+- 更新了“详细组件分析”部分，以反映新的违规规则配置功能，包括violation_rules字段和ViolationRuleConfig模型
+- 在“配置数据模型与规则集成”部分添加了对ViolationRuleConfig类的详细描述
+- 更新了“实际调用示例与最佳实践”部分，以包含如何使用update_config动态启用/禁用违规规则的说明
+- 更新了“配置加载-验证-保存完整生命周期”部分，以包含违规规则配置的初始化和保存流程
+
 ## 目录
 1. [简介](#简介)
 2. [项目结构](#项目结构)
@@ -232,9 +239,13 @@ CM-->>CM : "返回错误列表"
     - [config/config_manager.py](file://config/config_manager.py#L49-L98)
 
 - 违规规则配置（ViolationRuleConfig）
-  - 字段：rule_name、enabled、parameters。
-  - 章节来源
-    - [config/config_manager.py](file://config/config_manager.py#L42-L47)
+  - **字段**：
+    - rule_name：规则名称，字符串类型，必填项。
+    - enabled：是否启用，布尔类型，可选，默认值为True。
+    - parameters：规则参数，字典类型，可选，默认值为空字典。
+  - **功能**：ViolationRuleConfig 类用于定义单个违规规则的配置，包括规则名称、启用状态和参数。该类是 SystemConfig 中 violation_rules 字段的元素类型。
+  - **章节来源**
+    - [config/config_manager.py](file://config/config_manager.py#L41-L45)
 
 - 违规规则加载与生效
   - ViolationDetector 从 SystemConfig 的 violation_rules 中加载规则实例，仅启用 enabled 为 True 的规则。
@@ -255,10 +266,12 @@ CM-->>CM : "返回错误列表"
   - 应用启动：main.py 或 web/app.py 调用 load_config；若不存在则引导用户通过 Web 初始化。
   - 验证：调用 validate_config 输出错误列表，修复后再次保存。
   - 保存：save_config 将 SystemConfig 写回 config.json。
+  - 初始化：web/init_handler.py 在保存初始化配置时，会处理 violation_rules 字段，确保其正确初始化。
   - 章节来源
     - [main.py](file://main.py#L30-L57)
     - [web/app.py](file://web/app.py#L202-L215)
     - [config/config_manager.py](file://config/config_manager.py#L124-L166)
+    - [web/init_handler.py](file://web/init_handler.py#L122-L130)
 
 - 线程安全性与配置热更新
   - 当前实现未显式加锁；Web 后端在 /api/monitor/start 中创建 MonitorEngine 并在独立线程运行，避免阻塞 Web 请求。

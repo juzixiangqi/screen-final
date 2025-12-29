@@ -30,6 +30,11 @@
       "rule_name": "person_in_area",
       "enabled": true,
       "parameters": {}
+    },
+    {
+      "rule_name": "squat",
+      "enabled": true,
+      "parameters": {}
     }
   ]
 }
