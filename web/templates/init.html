@@ -246,7 +246,102 @@
                 <label>违规视频存储路径:</label>
                 <input type="text" id="violation-path" value="data/violations">
             </div>
-            <button onclick="loadFirstFrame()">加载视频第一帧</button>
+            
+            <!-- AI分析设置（必填） -->
+            <div class="ai-analysis-section" style="margin-top: 20px; padding: 15px; background: #f0f7ff; border-left: 4px solid #1890ff; border-radius: 4px;">
+                <label style="font-size: 16px; font-weight: bold; color: #1890ff;">🤖 AI二次分析设置（必选）</label>
+                <p style="color: #666; font-size: 13px; margin: 8px 0;">启用后，每个违规视频将由AI模型进行二次分析，确认是否为真实违规</p>
+                <div class="form-group" style="margin-bottom: 0;">
+                    <label>
+                        <input type="checkbox" id="enable-ai-analysis" checked style="width: auto; margin-right: 8px;">
+                        启用AI违规视频二次分析
+                    </label>
+                </div>
+            </div>
+            
+            <!-- 高级配置折叠区 -->
+            <div class="advanced-config-section" style="margin-top: 20px;">
+                <div class="advanced-toggle" onclick="toggleAdvancedConfig()" style="cursor: pointer; padding: 12px 15px; background: #fafafa; border: 1px solid #d9d9d9; border-radius: 4px; display: flex; justify-content: space-between; align-items: center;">
+                    <span style="font-weight: bold;">⚙️ 高级配置（可选）</span>
+                    <span id="advanced-toggle-icon">▼</span>
+                </div>
+                <div id="advanced-config-panel" style="display: none; padding: 20px; border: 1px solid #d9d9d9; border-top: none; border-radius: 0 0 4px 4px; background: #fafafa;">
+                    <p style="color: #999; font-size: 12px; margin-bottom: 15px;">以下配置项已设置默认值，一般情况下无需修改</p>
+                    
+                    <!-- 检测参数 -->
+                    <div class="config-group" style="margin-bottom: 20px;">
+                        <div style="font-weight: bold; color: #1890ff; margin-bottom: 10px; border-bottom: 1px solid #e8e8e8; padding-bottom: 5px;">📷 检测参数</div>
+                        <div class="form-group">
+                            <label>检测置信度阈值 (0.1-1.0):</label>
+                            <input type="number" id="detection-confidence" value="0.5" min="0.1" max="1.0" step="0.1">
+                            <span style="color: #999; font-size: 12px;">值越高，检测越严格，可减少误报</span>
+                        </div>
+                        <div class="form-group">
+                            <label>YOLO输入图像尺寸:</label>
+                            <select id="yolo-imgsz">
+                                <option value="320">320 (最快，精度较低)</option>
+                                <option value="480">480 (平衡)</option>
+                                <option value="640" selected>640 (推荐)</option>
+                                <option value="800">800 (高精度，较慢)</option>
+                            </select>
+                            <span style="color: #999; font-size: 12px;">降低可提高运行速度，适合CPU运行</span>
+                        </div>
+                        <div class="form-group">
+                            <label>
+                                <input type="checkbox" id="force-cpu" style="width: auto; margin-right: 8px;">
+                                强制使用CPU计算（禁用GPU）
+                            </label>
+                        </div>
+                    </div>
+                    
+                    <!-- 缓冲与存储参数 -->
+                    <div class="config-group" style="margin-bottom: 20px;">
+                        <div style="font-weight: bold; color: #1890ff; margin-bottom: 10px; border-bottom: 1px solid #e8e8e8; padding-bottom: 5px;">💾 缓冲与存储</div>
+                        <div class="form-group">
+                            <label>视频缓冲时长 (秒):</label>
+                            <input type="number" id="buffer-duration" value="10" min="5" max="60">
+                            <span style="color: #999; font-size: 12px;">违规视频保存的前后时长</span>
+                        </div>
+                        <div class="form-group">
+                            <label>最大缓冲区内存 (MB):</label>
+                            <input type="number" id="max-buffer-size" value="500" min="100" max="2000">
+                            <span style="color: #999; font-size: 12px;">降低可减少内存占用</span>
+                        </div>
+                        <div class="form-group">
+                            <label>视频质量 (CRF值 0-51):</label>
+                            <input type="number" id="video-quality" value="23" min="0" max="51">
+                            <span style="color: #999; font-size: 12px;">值越小质量越高，文件越大，推荐 18-28</span>
+                        </div>
+                    </div>
+                    
+                    <!-- AI分析参数 -->
+                    <div class="config-group" style="margin-bottom: 20px;">
+                        <div style="font-weight: bold; color: #1890ff; margin-bottom: 10px; border-bottom: 1px solid #e8e8e8; padding-bottom: 5px;">🤖 AI分析参数</div>
+                        <div class="form-group">
+                            <label>AI分析提取帧数:</label>
+                            <input type="number" id="ai-analysis-frames" value="5" min="1" max="20">
+                            <span style="color: #999; font-size: 12px;">每个违规视频提取多少帧给AI分析，越多越准但越慢</span>
+                        </div>
+                    </div>
+                    
+                    <!-- 跟踪参数 -->
+                    <div class="config-group">
+                        <div style="font-weight: bold; color: #1890ff; margin-bottom: 10px; border-bottom: 1px solid #e8e8e8; padding-bottom: 5px;">🎯 跟踪参数</div>
+                        <div class="form-group">
+                            <label>跟踪对象最大丢失帧数:</label>
+                            <input type="number" id="tracking-max-age" value="30" min="10" max="100">
+                            <span style="color: #999; font-size: 12px;">目标丢失多少帧后停止跟踪</span>
+                        </div>
+                        <div class="form-group">
+                            <label>最小连续检测次数:</label>
+                            <input type="number" id="tracking-min-hits" value="3" min="1" max="10">
+                            <span style="color: #999; font-size: 12px;">连续检测到多少次才确认为有效目标</span>
+                        </div>
+                    </div>
+                </div>
+            </div>
+            
+            <button onclick="loadFirstFrame()" style="margin-top: 20px;">加载视频第一帧</button>
         </div>
 
         <!-- 步骤2: 标注识别区域 -->
@@ -279,20 +374,16 @@
             </div>
         </div>
 
-        <!-- 步骤4: 标注门区域和警示灯区域 -->
+        <!-- 步骤4: 标注门区域 -->
         <div class="step" id="step4" style="display:none;">
-            <div class="step-title">步骤 4: 标注门区域和警示灯区域</div>
+            <div class="step-title">步骤 4: 标注门区域</div>
             <div class="instruction" id="door-annotation-instruction">
-                💡 根据选择的规则标注相应区域
+                💡 您选择了多人通行违规检测，需要标注门区域。请在图像上框选每个门的区域。
             </div>
             <div id="required-annotations-hint" style="margin: 10px 0; padding: 10px; background: #fffbe6; border-left: 4px solid #faad14;">
-                <!-- 动态显示哪些标注是必需的 -->
+                ✅ <strong>门区域标注</strong>: 用于多人通行违规检测，请框选每个门的区域
             </div>
-            <div>
-                <label><input type="checkbox" id="annotate-door-area" onchange="updateAnnotationHint()"> 标注门区域</label>
-                <label style="margin-left: 20px;"><input type="checkbox" id="annotate-warning-light" onchange="updateAnnotationHint()"> 标注警示灯区域</label>
-            </div>
-            <div>当前标注: <span id="current-annotation-type">门区域</span></div>
+            <div>当前标注: <span id="current-annotation-type">门1 - 门区域</span></div>
             <div id="canvas-container-doors">
                 <canvas id="annotation-canvas-doors"></canvas>
             </div>

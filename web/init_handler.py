@@ -136,7 +136,19 @@ class InitHandler:
                 video_source=video_source,
                 violation_video_path=config_data.get('violation_video_path', 'data/violations'),
                 model_path=config_data.get('model_path', 'models/yolo_model.pt'),
-                violation_rules=violation_rules if violation_rules else SystemConfig.model_fields['violation_rules'].default
+                violation_rules=violation_rules if violation_rules else SystemConfig.model_fields['violation_rules'].default,
+                # AI分析设置
+                enable_ai_analysis=config_data.get('enable_ai_analysis', True),
+                ai_analysis_frames=config_data.get('ai_analysis_frames', 5),
+                # 高级配置
+                detection_confidence=config_data.get('detection_confidence', 0.5),
+                yolo_imgsz=config_data.get('yolo_imgsz', 640),
+                force_cpu=config_data.get('force_cpu', False),
+                buffer_duration=config_data.get('buffer_duration', 10),
+                max_buffer_size_mb=config_data.get('max_buffer_size_mb', 500),
+                video_quality=config_data.get('video_quality', 23),
+                tracking_max_age=config_data.get('tracking_max_age', 30),
+                tracking_min_hits=config_data.get('tracking_min_hits', 3)
             )
             
             # 保存配置

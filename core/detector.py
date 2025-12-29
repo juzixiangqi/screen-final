@@ -4,6 +4,7 @@ YOLO检测层
 """
 
 import logging
+import time
 from typing import List, Dict, Any, Optional, Tuple
 import numpy as np
 from ultralytics import YOLO
@@ -68,7 +69,8 @@ class YOLODetector:
     }
     
     def __init__(self, model_path: str, confidence_threshold: float = 0.5, 
-                 device: Optional[str] = None):
+                 device: Optional[str] = None, imgsz: int = 640,
+                 enable_performance_logging: bool = False):
         """
         初始化YOLO检测器
         
@@ -76,10 +78,18 @@ class YOLODetector:
             model_path: YOLO模型文件路径
             confidence_threshold: 置信度阈值
             device: 运行设备（'cuda'或'cpu'），None则自动选择
+            imgsz: YOLO输入图像尺寸（降低可提高速度）
+            enable_performance_logging: 是否启用性能日志
         """
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
         self.model: Optional[YOLO] = None
+        self.imgsz = imgsz
+        self.enable_performance_logging = enable_performance_logging
+        
+        # 性能统计
+        self.total_detect_time = 0.0
+        self.detect_count = 0
         
         # 自动选择设备
         if device is None:
@@ -87,7 +97,7 @@ class YOLODetector:
         else:
             self.device = device
         
-        logger.info(f"使用设备: {self.device}")
+        logger.info(f"使用设备: {self.device}, 图像尺寸: {self.imgsz}")
     
     def load_model(self) -> bool:
         """
@@ -129,33 +139,33 @@ class YOLODetector:
             return []
 
         try:
+            detect_start = time.time()
+            
             # 如果指定了检测区域，裁剪图像
             roi_offset_x, roi_offset_y = 0, 0
             if detection_area is not None:
                 x1, y1, x2, y2 = detection_area
-                logger.debug(f"YOLO检测: 裁剪区域 ({x1},{y1})-({x2},{y2}), 原始帧大小={frame.shape}")
                 frame = frame[y1:y2, x1:x2]
                 roi_offset_x, roi_offset_y = x1, y1
 
-            # 进行检测 - 使用half精度加速（如果是GPU）
+            # 进行检测 - 使用配置的图像尺寸
+            infer_start = time.time()
             results = self.model(
                 frame,
                 conf=self.confidence_threshold,
                 verbose=False,
-                device=self.device
+                device=self.device,
+                imgsz=self.imgsz  # 使用配置的图像尺寸
             )
-
-            logger.info(f"YOLO检测完成: 收到{len(results)}个result对象")
+            infer_time = time.time() - infer_start
 
             # 解析检测结果 - 批量处理减少GPU-CPU传输次数
+            parse_start = time.time()
             detections = []
             for result in results:
                 boxes = result.boxes
                 if len(boxes) == 0:
-                    logger.debug("  - result中没有boxes")
                     continue
-
-                logger.info(f"  - result包含{len(boxes)}个检测框")
 
                 # 批量转换到CPU，减少同步次数
                 xyxy_all = boxes.xyxy.cpu().numpy()
@@ -163,23 +173,16 @@ class YOLODetector:
                 conf_all = boxes.conf.cpu().numpy()
 
                 for i in range(len(boxes)):
-                    # 获取边界框坐标
                     x1_raw, y1_raw, x2_raw, y2_raw = xyxy_all[i]
-
-                    # 调整坐标（如果进行了ROI裁剪）
                     x1 = int(x1_raw) + roi_offset_x
                     y1 = int(y1_raw) + roi_offset_y
                     x2 = int(x2_raw) + roi_offset_x
                     y2 = int(y2_raw) + roi_offset_y
 
-                    # 获取类别和置信度
                     class_id = int(cls_all[i])
                     confidence = float(conf_all[i])
                     class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
-                    logger.info(f"    - 检测{i}: class_id={class_id}, class_name={class_name}, confidence={confidence:.2f}, bbox=({x1},{y1})-({x2},{y2})")
-
-                    # 创建检测结果对象
                     detection = DetectionResult(
                         class_id=class_id,
                         class_name=class_name,
@@ -188,8 +191,20 @@ class YOLODetector:
                         frame_timestamp=timestamp
                     )
                     detections.append(detection)
+            
+            parse_time = time.time() - parse_start
+            total_time = time.time() - detect_start
+            
+            # 更新性能统计
+            self.total_detect_time += total_time
+            self.detect_count += 1
+            
+            # 性能日志
+            if self.enable_performance_logging:
+                avg_time = self.total_detect_time / self.detect_count
+                logger.info(f"[PERF] YOLO检测: 推理={infer_time*1000:.1f}ms, 解析={parse_time*1000:.1f}ms, "
+                           f"总计={total_time*1000:.1f}ms, 平均={avg_time*1000:.1f}ms, 检测到{len(detections)}个目标")
 
-            logger.info(f"YOLO检测返回: {len(detections)}个检测结果")
             return detections
 
         except Exception as e:

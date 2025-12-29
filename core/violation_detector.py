@@ -143,12 +143,6 @@ class ViolationDetector:
         Returns:
             违规事件列表
         """
-        logger.info(f"[全局] 开始违规检测,收到{len(detections)}个检测结果")
-
-        # 打印所有检测结果
-        for i, det in enumerate(detections):
-            logger.info(f"  - 检测{i}: class={det.class_name}, bbox={det.bbox}, confidence={det.confidence}, timestamp={det.frame_timestamp}")
-
         violations = []
 
         # 构建检查上下文(使用全局ID)
@@ -165,12 +159,11 @@ class ViolationDetector:
         # 遍历所有启用的规则进行检查
         for rule in self.rules:
             if rule.is_enabled():
-                logger.info(f"  - 检查规则: {rule.rule_name}")
                 violation = rule.check_violation(context)
                 if violation:
                     violations.append(violation)
                     self.violation_history.append(violation)
-                    logger.warning(f"[全局]检测到违规: {violation.violation_type} - {violation.details.get('description', '')}")
+                    logger.warning(f"检测到违规: {violation.violation_type}")
 
         return violations
 

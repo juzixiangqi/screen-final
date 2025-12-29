@@ -1,6 +1,7 @@
 """
 视频缓冲与存储层
 维护循环缓冲区并保存违规视频
+支持保存后自动触发AI分析
 """
 
 import logging
@@ -8,7 +9,7 @@ import os
 import cv2
 import numpy as np
 from collections import deque
-from typing import Optional, Tuple
+from typing import Optional, Tuple, Callable
 from datetime import datetime
 import threading
 
@@ -119,7 +120,7 @@ class VideoSaver:
     """视频保存器"""
     
     def __init__(self, output_path: str, video_codec: str = "H264", 
-                 video_quality: int = 23):
+                 video_quality: int = 23, enable_ai_analysis: bool = True):
         """
         初始化视频保存器
         
@@ -127,6 +128,7 @@ class VideoSaver:
             output_path: 输出路径
             video_codec: 视频编码格式
             video_quality: 视频质量（CRF值）
+            enable_ai_analysis: 是否启用AI分析（保存后自动分析）
         """
         # 处理相对路径：转换为绝对路径
         if not os.path.isabs(output_path):
@@ -137,11 +139,12 @@ class VideoSaver:
         self.output_path = output_path
         self.video_codec = video_codec
         self.video_quality = video_quality
+        self.enable_ai_analysis = enable_ai_analysis
         
         # 确保输出目录存在
         os.makedirs(output_path, exist_ok=True)
         
-        logger.info(f"初始化视频保存器: {output_path}")
+        logger.info(f"初始化视频保存器: {output_path}, AI分析: {enable_ai_analysis}")
     
     def save_violation_video(self, frames: list, door_id: str, violation_type: str,
                             fps: float = 30.0) -> Optional[str]:
@@ -167,7 +170,8 @@ class VideoSaver:
                 'multi_person': 'MP',    # Multi-Person
                 'warning_light': 'WL',   # Warning Light
                 'squat': 'SQ',           # Squat
-                'person_in_area': 'PA'   # Person in Area
+                'person_in_area': 'PA',  # Person in Area
+                'mixed': 'MX'            # Mixed violations (合并的多种违规)
             }
 
             # 获取违规类型标识
@@ -196,6 +200,10 @@ class VideoSaver:
 
             out.release()
             logger.info(f"违规视频已保存: {filepath}")
+            
+            # 触发AI分析
+            if self.enable_ai_analysis:
+                self._submit_for_analysis(filepath, violation_type)
 
             return filepath
 
@@ -219,6 +227,21 @@ class VideoSaver:
         
         thread = threading.Thread(target=save_thread, daemon=True)
         thread.start()
+    
+    def _submit_for_analysis(self, video_path: str, violation_type: str) -> None:
+        """
+        提交视频到AI分析队列
+        
+        Args:
+            video_path: 视频文件路径
+            violation_type: 违规类型
+        """
+        try:
+            from core.video_analysis_service import submit_video_for_analysis
+            submit_video_for_analysis(video_path, violation_type)
+            logger.debug(f"视频已提交AI分析: {os.path.basename(video_path)}")
+        except Exception as e:
+            logger.warning(f"AI分析服务不可用: {e}")
 
 
 class BufferManager:
@@ -226,7 +249,7 @@ class BufferManager:
     
     def __init__(self, buffer_duration: int, fps: float, output_path: str,
                  video_codec: str = "H264", video_quality: int = 23,
-                 max_buffer_size_mb: int = 500):
+                 max_buffer_size_mb: int = 500, enable_ai_analysis: bool = True):
         """
         初始化缓冲管理器
         
@@ -237,9 +260,10 @@ class BufferManager:
             video_codec: 视频编码格式
             video_quality: 视频质量
             max_buffer_size_mb: 最大缓冲区大小（MB）
+            enable_ai_analysis: 是否启用AI分析
         """
         self.video_buffer = VideoBuffer(buffer_duration, fps, max_buffer_size_mb)
-        self.video_saver = VideoSaver(output_path, video_codec, video_quality)
+        self.video_saver = VideoSaver(output_path, video_codec, video_quality, enable_ai_analysis)
         self.fps = fps
     
     def add_frame(self, frame: np.ndarray, timestamp: float) -> None:

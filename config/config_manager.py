@@ -54,9 +54,16 @@ class SystemConfig(BaseModel):
     violation_video_path: str = Field(..., description="违规视频存储路径")
     model_path: str = Field(default="models/yolo_model.pt", description="YOLO模型路径")
     
+    # 设备配置
+    force_cpu: bool = Field(default=False, description="强制使用CPU计算（禁用GPU）")
+    
     # 检测参数
     detection_confidence: float = Field(default=0.5, description="YOLO检测置信度阈值")
     detection_fps: int = Field(default=-1, description="检测帧率（-1表示全速运行，0表示不限制，>0表示指定fps）")
+    
+    # CPU优化参数
+    yolo_imgsz: int = Field(default=640, description="YOLO输入图像尺寸（降低可提高速度）")
+    enable_performance_logging: bool = Field(default=False, description="启用性能日志记录")
     
     # 跟踪参数
     tracking_max_age: int = Field(default=30, description="跟踪对象最大丢失帧数")
@@ -78,6 +85,10 @@ class SystemConfig(BaseModel):
     # Web参数
     web_port: int = Field(default=8080, description="Web服务端口")
     web_host: str = Field(default="0.0.0.0", description="Web服务主机地址")
+    
+    # AI分析参数
+    enable_ai_analysis: bool = Field(default=True, description="启用违规视频AI二次分析")
+    ai_analysis_frames: int = Field(default=5, description="AI分析提取帧数")
     
     # 违规规则配置
     violation_rules: List[ViolationRuleConfig] = Field(
