@@ -84,7 +84,7 @@ class SystemConfig(BaseModel):
     
     # Web参数
     web_port: int = Field(default=8080, description="Web服务端口")
-    web_host: str = Field(default="0.0.0.0", description="Web服务主机地址")
+    web_host: str = Field(default="127.0.0.1", description="Web服务主机地址")
     
     # AI分析参数
     enable_ai_analysis: bool = Field(default=True, description="启用违规视频AI二次分析")

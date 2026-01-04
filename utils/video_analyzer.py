@@ -374,7 +374,8 @@ async def analyze_video(video_path: str, num_frames: int = 5,
 
 def analyze_video_sync(video_path: str, num_frames: int = 5, 
                        save_frames: bool = False, 
-                       custom_prompt: str = None) -> dict:
+                       custom_prompt: str = None,
+                       save_result: bool = False) -> dict:
     """
     同步版本的视频分析函数（供其他模块调用）
     
@@ -387,7 +388,8 @@ def analyze_video_sync(video_path: str, num_frames: int = 5,
         video_path=video_path,
         num_frames=num_frames,
         save_frames=save_frames,
-        custom_prompt=custom_prompt
+        custom_prompt=custom_prompt,
+        save_result=save_result
     ))
 
 

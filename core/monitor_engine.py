@@ -385,19 +385,20 @@ class MonitorEngine:
 
     def _save_violation_video(self, violation) -> None:
         """
-        保存违规视频（旧方法，保留用于兼容）
+        异步保存违规视频（不阻塞主监控循环）
 
         Args:
             violation: 违规事件对象
         """
         door_id = violation.door_id if hasattr(violation, 'door_id') else "global"
+        filename = None
 
-        # 根据违规类型和事件时间戳选择保存方式
+        # 根据违规类型和事件时间戳选择保存方式（全部使用异步方法）
         if violation.event_timestamp is not None:
-            # 使用时间戳保存
+            # 使用时间戳异步保存
             if violation.violation_type == 'multi_person':
                 # 多人通行违规: 保存上一次门开启前3秒 + 后3秒 (共6秒)
-                video_path = self.buffer_manager.save_violation_with_timestamp(
+                filename = self.buffer_manager.save_violation_with_timestamp_async(
                     door_id=door_id,
                     violation_type=violation.violation_type,
                     target_timestamp=violation.event_timestamp,
@@ -406,7 +407,7 @@ class MonitorEngine:
                 )
             elif violation.violation_type == 'warning_light':
                 # 警示灯违规: 保存亮前2秒 + 亮后2秒 (共4秒)
-                video_path = self.buffer_manager.save_violation_with_timestamp(
+                filename = self.buffer_manager.save_violation_with_timestamp_async(
                     door_id=door_id,
                     violation_type=violation.violation_type,
                     target_timestamp=violation.event_timestamp,
@@ -415,7 +416,7 @@ class MonitorEngine:
                 )
             elif violation.violation_type == 'squat':
                 # 违规动作违规: 保存检测到动作前2秒 + 后2秒 (共4秒)
-                video_path = self.buffer_manager.save_violation_with_timestamp(
+                filename = self.buffer_manager.save_violation_with_timestamp_async(
                     door_id=door_id,
                     violation_type=violation.violation_type,
                     target_timestamp=violation.event_timestamp,
@@ -424,7 +425,7 @@ class MonitorEngine:
                 )
             elif violation.violation_type == 'person_in_area':
                 # 识别区域有人违规: 保存检测到人前2秒 + 后2秒 (共4秒)
-                video_path = self.buffer_manager.save_violation_with_timestamp(
+                filename = self.buffer_manager.save_violation_with_timestamp_async(
                     door_id=door_id,
                     violation_type=violation.violation_type,
                     target_timestamp=violation.event_timestamp,
@@ -433,16 +434,17 @@ class MonitorEngine:
                 )
             else:
                 # 其他违规类型: 使用默认的缓冲区保存方式
-                video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
+                filename = self.buffer_manager.save_violation_async(door_id, violation.violation_type)
         else:
             # 没有时间戳: 使用默认的缓冲区保存方式
-            video_path = self.buffer_manager.save_violation(door_id, violation.violation_type)
+            filename = self.buffer_manager.save_violation_async(door_id, violation.violation_type)
 
-        if video_path:
-            # 只保存文件名，不保存完整路径
-            import os
-            violation.video_path = os.path.basename(video_path)
-            logger.info(f"违规视频已保存: {violation.video_path}")
+        # 设置视频文件名到违规记录
+        if filename:
+            violation.video_path = filename
+            logger.info(f"违规视频保存任务已提交: {filename}")
+        else:
+            logger.warning(f"违规视频保存失败: {violation.violation_type}")
     
     def _handle_violation_with_manager(self, violation, current_timestamp: float) -> None:
         """
@@ -473,13 +475,11 @@ class MonitorEngine:
     
     def _save_recording_task(self, task) -> None:
         """
-        保存录制任务的视频
+        异步保存录制任务的视频（不阻塞主监控循环）
         
         Args:
             task: 录制任务对象
         """
-        import os
-        
         start_time, end_time = task.get_time_range()
         primary_type = task.get_primary_violation_type()
         
@@ -492,8 +492,8 @@ class MonitorEngine:
         pre_seconds = target_timestamp - start_time
         post_seconds = end_time - target_timestamp
         
-        # 使用缓冲管理器保存视频
-        video_path = self.buffer_manager.save_violation_with_timestamp(
+        # 使用缓冲管理器异步保存视频（避免阻塞主循环）
+        filename = self.buffer_manager.save_violation_with_timestamp_async(
             door_id=task.door_id,
             violation_type=primary_type,
             target_timestamp=target_timestamp,
@@ -501,12 +501,10 @@ class MonitorEngine:
             post_seconds=post_seconds
         )
         
-        if video_path:
-            filename = os.path.basename(video_path)
-            logger.info(f"合并违规视频已保存: {filename} (包含{task.violation_count}次违规)")
+        if filename:
+            logger.info(f"合并违规视频保存任务已提交: {filename} (包含{task.violation_count}次违规)")
             
             # 更新违规历史记录中的视频路径
-            # 找到最近的违规记录并更新视频路径
             if self.violation_detector and self.violation_detector.violation_history:
                 for v in reversed(self.violation_detector.violation_history):
                     if (v.door_id == task.door_id and 
@@ -514,6 +512,8 @@ class MonitorEngine:
                         v.video_path is None):
                         v.video_path = filename
                         break
+        else:
+            logger.warning(f"合并违规视频保存失败")
     
     def _should_process_frame(self) -> bool:
         """

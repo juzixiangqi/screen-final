@@ -27,7 +27,7 @@
   "multi_person_threshold": 1,
   "warning_light_min_frames": 3,
   "web_port": 8080,
-  "web_host": "0.0.0.0",
+  "web_host": "127.0.0.1",
   "enable_ai_analysis": true,
   "ai_analysis_frames": 10,
   "violation_rules": [

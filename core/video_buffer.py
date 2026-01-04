@@ -149,7 +149,7 @@ class VideoSaver:
     def save_violation_video(self, frames: list, door_id: str, violation_type: str,
                             fps: float = 30.0) -> Optional[str]:
         """
-        保存违规视频
+        保存违规视频（使用H.264编码，浏览器兼容）
 
         Args:
             frames: 帧列表，每个元素为(frame, timestamp)
@@ -165,41 +165,35 @@ class VideoSaver:
             return None
 
         try:
-            # 违规类型标识映射（少于4个大写字母）
+            import imageio.v3 as iio
+            
+            # 违规类型标识映射
             violation_prefix_map = {
-                'multi_person': 'MP',    # Multi-Person
-                'warning_light': 'WL',   # Warning Light
-                'squat': 'SQ',           # Squat
-                'person_in_area': 'PA',  # Person in Area
-                'mixed': 'MX'            # Mixed violations (合并的多种违规)
+                'multi_person': 'MP',
+                'warning_light': 'WL',
+                'squat': 'SQ',
+                'person_in_area': 'PA',
+                'mixed': 'MX'
             }
 
-            # 获取违规类型标识
             violation_prefix = violation_prefix_map.get(violation_type, 'VI')
-
-            # 生成文件名: 标识_门编号_时间戳.mp4
-            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]  # 包含毫秒
+            timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
             filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
             filepath = os.path.join(self.output_path, filename)
 
-            # 获取第一帧的尺寸
-            first_frame = frames[0][0]
-            height, width = first_frame.shape[:2]
-
-            # 创建VideoWriter
-            fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-            out = cv2.VideoWriter(filepath, fourcc, fps, (width, height))
-
-            if not out.isOpened():
-                logger.error("无法创建视频写入器")
-                return None
-
-            # 写入所有帧
-            for frame, _ in frames:
-                out.write(frame)
-
-            out.release()
-            logger.info(f"违规视频已保存: {filepath}")
+            # 使用 imageio + ffmpeg 保存 H.264 编码视频
+            # OpenCV 的帧是 BGR 格式，需要转换为 RGB
+            rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
+            
+            iio.imwrite(
+                filepath,
+                rgb_frames,
+                fps=fps,
+                codec='libx264',
+                plugin='pyav'
+            )
+            
+            logger.info(f"违规视频已保存(H.264): {filepath}")
             
             # 触发AI分析
             if self.enable_ai_analysis:
@@ -212,21 +206,65 @@ class VideoSaver:
             return None
     
     def save_violation_video_async(self, frames: list, door_id: str, 
-                                   violation_type: str, fps: float = 30.0) -> None:
+                                   violation_type: str, fps: float = 30.0) -> Optional[str]:
         """
-        异步保存违规视频
+        异步保存违规视频，返回预生成的文件名
         
         Args:
             frames: 帧列表
             door_id: 门编号
             violation_type: 违规类型
             fps: 视频帧率
+            
+        Returns:
+            预生成的文件名（不包含路径）
         """
+        if not frames:
+            logger.warning("没有帧可保存")
+            return None
+        
+        # 预生成文件名
+        violation_prefix_map = {
+            'multi_person': 'MP',
+            'warning_light': 'WL',
+            'squat': 'SQ',
+            'person_in_area': 'PA',
+            'mixed': 'MX'
+        }
+        violation_prefix = violation_prefix_map.get(violation_type, 'VI')
+        timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
+        filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
+        filepath = os.path.join(self.output_path, filename)
+        
         def save_thread():
-            self.save_violation_video(frames, door_id, violation_type, fps)
+            try:
+                import imageio.v3 as iio
+                
+                # 使用 imageio + ffmpeg 保存 H.264 编码视频
+                # OpenCV 的帧是 BGR 格式，需要转换为 RGB
+                rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
+                
+                iio.imwrite(
+                    filepath,
+                    rgb_frames,
+                    fps=fps,
+                    codec='libx264',
+                    plugin='pyav'
+                )
+                
+                logger.info(f"违规视频已保存(H.264): {filepath}")
+                
+                # 触发AI分析
+                if self.enable_ai_analysis:
+                    self._submit_for_analysis(filepath, violation_type)
+                    
+            except Exception as e:
+                logger.error(f"异步保存违规视频失败: {e}")
         
         thread = threading.Thread(target=save_thread, daemon=True)
         thread.start()
+        
+        return filename  # 返回文件名（不包含路径）
     
     def _submit_for_analysis(self, video_path: str, violation_type: str) -> None:
         """
@@ -290,16 +328,19 @@ class BufferManager:
         frames = self.video_buffer.get_buffer_frames()
         return self.video_saver.save_violation_video(frames, door_id, violation_type, self.fps)
     
-    def save_violation_async(self, door_id: str, violation_type: str) -> None:
+    def save_violation_async(self, door_id: str, violation_type: str) -> Optional[str]:
         """
         异步保存违规视频
 
         Args:
             door_id: 门编号
             violation_type: 违规类型
+            
+        Returns:
+            预生成的文件名
         """
         frames = self.video_buffer.get_buffer_frames()
-        self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+        return self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
 
     def save_violation_with_timestamp(self, door_id: str, violation_type: str,
                                      target_timestamp: float, pre_seconds: float,
@@ -324,7 +365,7 @@ class BufferManager:
 
     def save_violation_with_timestamp_async(self, door_id: str, violation_type: str,
                                            target_timestamp: float, pre_seconds: float,
-                                           post_seconds: float) -> None:
+                                           post_seconds: float) -> Optional[str]:
         """
         根据时间戳异步保存违规视频
 
@@ -334,11 +375,14 @@ class BufferManager:
             target_timestamp: 目标时间戳
             pre_seconds: 目标时间之前的秒数
             post_seconds: 目标时间之后的秒数
+            
+        Returns:
+            预生成的文件名
         """
         frames = self.video_buffer.get_frames_around_timestamp(
             target_timestamp, pre_seconds, post_seconds
         )
-        self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+        return self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
 
     def get_buffer_status(self) -> dict:
         """

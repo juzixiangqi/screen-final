@@ -45,12 +45,12 @@ def run_command(args):
                 port = config.web_port
             except Exception as e:
                 logger.warning(f"配置加载失败，使用默认端口: {e}")
-                host = '0.0.0.0'
+                host = '127.0.0.1'
                 port = 8080
         else:
             # 配置文件不存在，使用默认端口
             logger.info("配置文件不存在，将进入初始化页面")
-            host = '0.0.0.0'
+            host = '127.0.0.1'
             port = 8080
 
         run_web_server(host=host, port=port)

@@ -339,12 +339,23 @@ async def get_violation_video(filename: str, request: Request):
             project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             violation_video_path = os.path.join(project_root, violation_video_path)
         
-        # 拼接完整的视频文件路径
-        video_path = os.path.join(violation_video_path, filename)
+        # 在多个目录中查找视频文件（AI分析后视频会被移动）
+        search_dirs = [
+            violation_video_path,                                    # 原始违规目录
+            os.path.join(os.path.dirname(violation_video_path), 'violations_confirmed'),    # 确认违规
+            os.path.join(os.path.dirname(violation_video_path), 'violations_false_positive') # 误报
+        ]
         
-        logger.info(f"请求视频文件: {video_path}")
+        video_path = None
+        for search_dir in search_dirs:
+            candidate_path = os.path.join(search_dir, filename)
+            if os.path.exists(candidate_path):
+                video_path = candidate_path
+                break
         
-        if not os.path.exists(video_path):
+        logger.info(f"请求视频文件: {filename}, 找到路径: {video_path}")
+        
+        if not video_path:
             logger.error(f"视频文件不存在: {video_path}")
             return JSONResponse({'success': False, 'message': '视频文件不存在'}, status_code=404)
         
@@ -440,7 +451,7 @@ async def update_config(request: Request):
         return {'success': False, 'message': str(e)}
 
 
-def run_web_server(host: str = '0.0.0.0', port: int = 8080):
+def run_web_server(host: str = '127.0.0.1', port: int = 8080):
     """
     运行Web服务器
     
