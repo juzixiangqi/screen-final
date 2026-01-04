@@ -1,0 +1,42 @@
+{
+  "detection_area": {
+    "x1": 21,
+    "y1": 215,
+    "x2": 689,
+    "y2": 1276
+  },
+  "doors": [],
+  "video_source": {
+    "type": "file",
+    "path": "E:\\aiCode\\screenFinal\\data\\video\\333.mp4"
+  },
+  "violation_video_path": "data/violations",
+  "model_path": "models/yolov8s.pt",
+  "force_cpu": false,
+  "detection_confidence": 0.5,
+  "detection_fps": -1,
+  "yolo_imgsz": 640,
+  "enable_performance_logging": false,
+  "tracking_max_age": 30,
+  "tracking_min_hits": 2,
+  "buffer_duration": 10,
+  "max_buffer_size_mb": 500,
+  "violation_retention_days": 30,
+  "video_codec": "H264",
+  "video_quality": 23,
+  "multi_person_threshold": 1,
+  "warning_light_min_frames": 3,
+  "web_port": 8080,
+  "web_host": "0.0.0.0",
+  "enable_ai_analysis": true,
+  "ai_analysis_frames": 10,
+  "violation_rules": [
+    {
+      "rule_name": "person_in_area",
+      "enabled": true,
+      "parameters": {
+        "duration_seconds": 3
+      }
+    }
+  ]
+}
