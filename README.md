@@ -57,12 +57,6 @@ pip install uv
 uv sync
 ```
 
-或使用 pip：
-
-```bash
-pip install -r requirements.txt
-```
-
 ### 3. 准备YOLO模型
 
 将YOLOv8模型文件放置到 `models/` 目录：
@@ -80,32 +74,12 @@ models/
 
 ## 快速开始
 
-### 1. 启动Web界面模式（推荐）
+
 
 ```bash
 uv run python main.py run --web
 ```
 
-访问 `http://localhost:8080` 进行配置和监控。
-
-### 2. 命令行模式
-
-```bash
-# 显示帮助
-uv run python main.py --help
-
-# 启动监控（需要先完成初始化配置）
-uv run python main.py run
-
-# 重新初始化配置
-uv run python main.py init
-
-# 显示当前配置
-uv run python main.py config --show
-
-# 使用本地视频测试
-uv run python main.py test --video path/to/video.mp4
-```
 
 ## 配置说明
 
