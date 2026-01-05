@@ -280,9 +280,10 @@ class MonitorEngine:
         # 违规检测
         violation_start = time.time()
         if len(self.config.doors) == 0:
-            # 没有门配置: 使用全局检测模式(用于仅检测人的场景)
+            # 没有门配置: 使用全局检测模式(用于仅检测人或警示灯的场景)
             violations = self.violation_detector.detect_violations_global(
-                detections=detections
+                detections=detections,
+                detection_area=detection_area  # 传入检测区域用于警示灯检测
             )
 
             # 处理违规事件 - 使用录制管理器

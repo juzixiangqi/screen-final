@@ -131,25 +131,38 @@ class ViolationDetector:
 
         return violations
 
-    def detect_violations_global(self, detections: List[DetectionResult]) -> List[ViolationEvent]:
+    def detect_violations_global(self, detections: List[DetectionResult], 
+                                   detection_area: tuple = None) -> List[ViolationEvent]:
         """
         全局违规检测(不依赖门配置)
 
-        用于仅检测识别区域内是否有人的场景,不需要门和跟踪器
+        用于仅检测识别区域内是否有人或警示灯的场景,不需要门和跟踪器
 
         Args:
             detections: 检测结果列表(已包含track_id)
+            detection_area: 检测区域坐标 (x1, y1, x2, y2)，用于警示灯检测
 
         Returns:
             违规事件列表
         """
         violations = []
+        
+        # 检测识别区域内是否有警示灯
+        warning_light_detected = False
+        if detection_area:
+            warning_light_detected = self._check_warning_light(detections, detection_area)
+        else:
+            # 如果没有指定区域，检查是否有任何警示灯被检测到
+            for detection in detections:
+                if detection.class_name == 'warning_light':
+                    warning_light_detected = True
+                    break
 
         # 构建检查上下文(使用全局ID)
         context = {
             'door_id': 'global',
             'door_is_open': False,
-            'warning_light_detected': False,
+            'warning_light_detected': warning_light_detected,
             'passing_count': 0,
             'entering_count': 0,
             'leaving_count': 0,
