@@ -56,24 +56,22 @@ class DetectionResult:
 
 class YOLODetector:
     """YOLO检测器"""
-    
-    # 类别名称映射
+
+    # 类别名称映射（固定）
     # 注意: 这些类别ID必须与您的自定义训练模型匹配
-    # 如果使用标准YOLOv8 COCO模型，class_id=0是person
-    # 如果使用自定义训练的模型，请根据您的训练类别修改此处映射
     CLASS_NAMES = {
         0: "person",         # 人员
         1: "door_open",      # 门（开启状态）
         2: "warning_light",  # 警示灯（开启状态）
         3: "squat"           # 违规动作（深蹲）
     }
-    
-    def __init__(self, model_path: str, confidence_threshold: float = 0.5, 
+
+    def __init__(self, model_path: str, confidence_threshold: float = 0.5,
                  device: Optional[str] = None, imgsz: int = 640,
                  enable_performance_logging: bool = False):
         """
         初始化YOLO检测器
-        
+
         Args:
             model_path: YOLO模型文件路径
             confidence_threshold: 置信度阈值
@@ -86,39 +84,47 @@ class YOLODetector:
         self.model: Optional[YOLO] = None
         self.imgsz = imgsz
         self.enable_performance_logging = enable_performance_logging
-        
+
         # 性能统计
         self.total_detect_time = 0.0
         self.detect_count = 0
-        
+
         # 自动选择设备
         if device is None:
             self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
         else:
             self.device = device
-        
+
         logger.info(f"使用设备: {self.device}, 图像尺寸: {self.imgsz}")
     
     def load_model(self) -> bool:
         """
         加载YOLO模型
-        
+
         Returns:
             是否成功加载
         """
         try:
             logger.info(f"加载YOLO模型: {self.model_path}")
             self.model = YOLO(self.model_path)
-            
+
             # 移动模型到指定设备
             if self.device == 'cuda':
                 self.model.to('cuda')
-            
+
+            # 输出模型类别信息（调试用）
+            if hasattr(self.model, 'names') and self.model.names:
+                model_names = dict(self.model.names)
+                num_classes = len(self.model.names)
+                logger.info(f"模型共有 {num_classes} 个类别")
+                logger.info(f"模型内置类别映射: {model_names}")
+                logger.info(f"系统使用类别映射: {self.CLASS_NAMES}")
+
             logger.info("YOLO模型加载成功")
             return True
-        
+
         except Exception as e:
-            logger.error(f"加载YOLO模型失败: {e}")
+            logger.error(f"加载YOLO模型失败: {e}", exc_info=True)
             return False
     
     def detect(self, frame: np.ndarray, detection_area: Optional[Tuple[int, int, int, int]] = None,
@@ -140,21 +146,24 @@ class YOLODetector:
 
         try:
             detect_start = time.time()
-            
+
             # 如果指定了检测区域，裁剪图像
             roi_offset_x, roi_offset_y = 0, 0
             if detection_area is not None:
                 x1, y1, x2, y2 = detection_area
+                logger.debug(f"[检测区域] 裁剪前帧大小: {frame.shape}, 检测区域: ({x1},{y1}) -> ({x2},{y2})")
                 frame = frame[y1:y2, x1:x2]
                 roi_offset_x, roi_offset_y = x1, y1
+                logger.debug(f"[检测区域] 裁剪后帧大小: {frame.shape}, 偏移量: ({roi_offset_x},{roi_offset_y})")
 
             # 进行检测 - 使用配置的图像尺寸
             infer_start = time.time()
+            # 注意: 不传递device参数,让模型使用已经加载的设备
+            # 传递device可能会覆盖模型已设置的cuda设备
             results = self.model(
                 frame,
                 conf=self.confidence_threshold,
                 verbose=False,
-                device=self.device,
                 imgsz=self.imgsz  # 使用配置的图像尺寸
             )
             infer_time = time.time() - infer_start
@@ -162,15 +171,25 @@ class YOLODetector:
             # 解析检测结果 - 批量处理减少GPU-CPU传输次数
             parse_start = time.time()
             detections = []
+            raw_detections_count = 0  # 原始检测数量统计
+
             for result in results:
                 boxes = result.boxes
                 if len(boxes) == 0:
+                    logger.debug(f"[YOLO检测] 当前result无检测框")
                     continue
+
+                raw_detections_count += len(boxes)
+                logger.debug(f"[YOLO检测] 原始检测到 {len(boxes)} 个目标")
 
                 # 批量转换到CPU，减少同步次数
                 xyxy_all = boxes.xyxy.cpu().numpy()
                 cls_all = boxes.cls.cpu().numpy()
                 conf_all = boxes.conf.cpu().numpy()
+
+                # 输出原始类别ID分布
+                unique_cls = set(cls_all.astype(int))
+                logger.debug(f"[YOLO检测] 原始类别ID分布: {unique_cls}")
 
                 for i in range(len(boxes)):
                     x1_raw, y1_raw, x2_raw, y2_raw = xyxy_all[i]
@@ -183,6 +202,8 @@ class YOLODetector:
                     confidence = float(conf_all[i])
                     class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
+                    logger.debug(f"[YOLO检测] 目标{i}: class_id={class_id}, class_name={class_name}, confidence={confidence:.2f}, bbox=({x1},{y1},{x2},{y2})")
+
                     detection = DetectionResult(
                         class_id=class_id,
                         class_name=class_name,
@@ -191,14 +212,24 @@ class YOLODetector:
                         frame_timestamp=timestamp
                     )
                     detections.append(detection)
-            
+
             parse_time = time.time() - parse_start
             total_time = time.time() - detect_start
-            
+
+            # 统计各类别数量
+            class_counts = {}
+            for det in detections:
+                class_counts[det.class_name] = class_counts.get(det.class_name, 0) + 1
+
             # 更新性能统计
             self.total_detect_time += total_time
             self.detect_count += 1
-            
+
+            # 调试日志：每10次检测输出一次详细信息
+            if self.detect_count % 10 == 0:
+                logger.info(f"[YOLO统计] 第{self.detect_count}次检测: 原始{raw_detections_count}个, 有效{len(detections)}个, "
+                           f"类别分布={class_counts}, 耗时={total_time*1000:.1f}ms")
+
             # 性能日志
             if self.enable_performance_logging:
                 avg_time = self.total_detect_time / self.detect_count

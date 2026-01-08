@@ -6,7 +6,6 @@
 
 import time
 from typing import Dict, Any, Optional
-from collections import defaultdict
 from .base_rule import BaseViolationRule, ViolationEvent
 import logging
 
@@ -16,14 +15,15 @@ logger = logging.getLogger(__name__)
 class WarningLightRule(BaseViolationRule):
     """
     警示灯违规规则
-    
+
     新逻辑：
     - 警示灯是不断闪烁的，每次检测到就记录一个违规状态
     - 违规状态持续时间可配置（默认3秒）
     - 只要检测到警示灯就延长状态时间
     - 违规事件仅在状态首次激活时触发一次
+    - 全局单一状态（不区分门区域）
     """
-    
+
     def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
         """
         初始化警示灯规则
@@ -34,32 +34,31 @@ class WarningLightRule(BaseViolationRule):
                 - duration_seconds: 违规状态持续时间（秒），默认3秒
         """
         super().__init__("warning_light", enabled, parameters)
-        
+
         # 违规状态持续时间（秒）
         self.duration_seconds = self.parameters.get('duration_seconds', 3.0)
-        
-        # 每个门的警示灯违规状态
-        # 结构: {door_id: {'active': bool, 'expire_timestamp': float, 'first_detected_timestamp': float}}
-        self._violation_status: Dict[str, Dict[str, Any]] = defaultdict(lambda: {
+
+        # 全局警示灯违规状态（单一状态，不区分门区域）
+        self._violation_status = {
             'active': False,
             'expire_timestamp': 0.0,
             'first_detected_timestamp': None,
-            'event_triggered': False  # 是否已触发过违规事件
-        })
-    
+            'event_triggered': False
+        }
+
     def get_rule_description(self) -> str:
         """获取规则描述"""
         return f"警示灯违规规则：检测到警示灯时触发违规，状态持续{self.duration_seconds}秒"
-    
+
     def check_violation(self, context: Dict[str, Any]) -> Optional[ViolationEvent]:
         """
         检查是否违规
 
         Args:
             context: 检查上下文，应包含:
-                - door_id: 门编号
                 - warning_light_detected: 是否检测到警示灯开启
                 - detections: 检测结果列表(用于获取时间戳)
+                - frame_timestamp: 帧时间戳（优先使用）
 
         Returns:
             违规事件或None
@@ -67,115 +66,98 @@ class WarningLightRule(BaseViolationRule):
         if not self.enabled:
             return None
 
-        door_id = context.get('door_id')
         warning_light_detected = context.get('warning_light_detected', False)
         detections = context.get('detections', [])
 
-        # 获取当前帧时间戳
-        current_timestamp = None
-        if detections:
+        # 获取当前帧时间戳（优先使用context中的，避免时间戳跳变）
+        current_timestamp = context.get('frame_timestamp')
+        if current_timestamp is None and detections:
             current_timestamp = detections[0].frame_timestamp
-        
+
         if current_timestamp is None:
             return None
 
-        # 获取该门的违规状态
-        status = self._violation_status[door_id]
-        
         if warning_light_detected:
             # 检测到警示灯，延长或激活违规状态
             new_expire_time = current_timestamp + self.duration_seconds
-            
-            if not status['active']:
+
+            if not self._violation_status['active']:
                 # 首次激活违规状态
-                status['active'] = True
-                status['first_detected_timestamp'] = current_timestamp
-                status['expire_timestamp'] = new_expire_time
-                status['event_triggered'] = False
-                logger.debug(f"门{door_id}: 警示灯违规状态激活")
+                self._violation_status['active'] = True
+                self._violation_status['first_detected_timestamp'] = current_timestamp
+                self._violation_status['expire_timestamp'] = new_expire_time
+                self._violation_status['event_triggered'] = False
+                logger.debug(f"警示灯违规状态激活")
             else:
                 # 已有违规状态，延长到期时间
-                if new_expire_time > status['expire_timestamp']:
-                    status['expire_timestamp'] = new_expire_time
-                    logger.debug(f"门{door_id}: 警示灯违规状态延长")
-            
+                if new_expire_time > self._violation_status['expire_timestamp']:
+                    self._violation_status['expire_timestamp'] = new_expire_time
+                logger.debug(f"警示灯违规状态延长")
+
             # 检查是否需要触发违规事件（仅首次激活时触发）
-            if status['active'] and not status['event_triggered']:
-                status['event_triggered'] = True
-                
+            if self._violation_status['active'] and not self._violation_status['event_triggered']:
+                self._violation_status['event_triggered'] = True
+
                 details = {
                     'duration_seconds': self.duration_seconds,
                     'description': f'检测到警示灯开启，违规状态持续{self.duration_seconds}秒'
                 }
 
                 violation_event = self.create_violation_event(
-                    door_id=door_id,
+                    door_id='global',  # 使用固定值 'global' 表示全局
                     violation_type=self.rule_name,
                     details=details,
                     severity="serious"
                 )
 
                 # 设置事件时间戳为首次检测到的时间
-                violation_event.event_timestamp = status['first_detected_timestamp']
-                
+                violation_event.event_timestamp = self._violation_status['first_detected_timestamp']
+
                 logger.info(f"触发警示灯违规")
                 return violation_event
         else:
             # 未检测到警示灯，检查状态是否过期
-            if status['active'] and current_timestamp > status['expire_timestamp']:
+            if self._violation_status['active'] and current_timestamp > self._violation_status['expire_timestamp']:
                 # 状态已过期，重置
-                status['active'] = False
-                status['event_triggered'] = False
-                status['first_detected_timestamp'] = None
-                logger.debug(f"门{door_id}: 警示灯违规状态已过期，重置")
+                self._violation_status['active'] = False
+                self._violation_status['event_triggered'] = False
+                self._violation_status['first_detected_timestamp'] = None
+                logger.debug(f"警示灯违规状态已过期，重置")
 
         return None
-    
-    def is_violation_active(self, door_id: str, current_timestamp: float) -> bool:
+
+    def is_violation_active(self, current_timestamp: float) -> bool:
         """
-        检查指定门的违规状态是否活跃
-        
+        检查违规状态是否活跃
+
         Args:
-            door_id: 门编号
             current_timestamp: 当前时间戳
-            
+
         Returns:
             是否处于违规状态
         """
-        status = self._violation_status.get(door_id)
-        if status and status['active']:
-            return current_timestamp <= status['expire_timestamp']
+        if self._violation_status['active']:
+            return current_timestamp <= self._violation_status['expire_timestamp']
         return False
-    
-    def get_violation_expire_time(self, door_id: str) -> Optional[float]:
+
+    def get_violation_expire_time(self) -> Optional[float]:
         """
         获取违规状态到期时间
-        
-        Args:
-            door_id: 门编号
-            
+
         Returns:
             到期时间戳，如果没有活跃状态则返回None
         """
-        status = self._violation_status.get(door_id)
-        if status and status['active']:
-            return status['expire_timestamp']
+        if self._violation_status['active']:
+            return self._violation_status['expire_timestamp']
         return None
-    
-    def reset_status(self, door_id: Optional[str] = None) -> None:
+
+    def reset_status(self) -> None:
         """
         重置违规状态
-        
-        Args:
-            door_id: 门编号，None则重置所有
         """
-        if door_id is None:
-            self._violation_status.clear()
-        else:
-            if door_id in self._violation_status:
-                self._violation_status[door_id] = {
-                    'active': False,
-                    'expire_timestamp': 0.0,
-                    'first_detected_timestamp': None,
-                    'event_triggered': False
-                }
+        self._violation_status = {
+            'active': False,
+            'expire_timestamp': 0.0,
+            'first_detected_timestamp': None,
+            'event_triggered': False
+        }

@@ -47,12 +47,17 @@ class VideoBuffer:
     def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
         """
         添加帧到缓冲区
-        
+
         Args:
             frame: 视频帧
             timestamp: 时间戳
         """
+        # 优化: 不进行深拷贝,使用引用
+        # deque会自动管理内存,frame在外部会被修改,所以需要拷贝
+        # 但我们可以使用更轻量的方式:只在真正需要时才拷贝
         with self.lock:
+            # 使用copy()确保数据独立性,但这是必要的
+            # 真正的优化应该减少add_frame调用频率
             self.buffer.append((frame.copy(), timestamp))
     
     def get_buffer_frames(self) -> list:
@@ -375,7 +380,7 @@ class BufferManager:
             target_timestamp: 目标时间戳
             pre_seconds: 目标时间之前的秒数
             post_seconds: 目标时间之后的秒数
-            
+
         Returns:
             预生成的文件名
         """
@@ -383,6 +388,23 @@ class BufferManager:
             target_timestamp, pre_seconds, post_seconds
         )
         return self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+
+    def get_frames_around_timestamp(self, target_timestamp: float, pre_seconds: float,
+                                     post_seconds: float) -> list:
+        """
+        从缓冲区获取指定时间范围内的帧
+
+        Args:
+            target_timestamp: 目标时间戳
+            pre_seconds: 目标时间之前的秒数
+            post_seconds: 目标时间之后的秒数
+
+        Returns:
+            帧列表，元素为 (frame, timestamp) 元组
+        """
+        return self.video_buffer.get_frames_around_timestamp(
+            target_timestamp, pre_seconds, post_seconds
+        )
 
     def get_buffer_status(self) -> dict:
         """

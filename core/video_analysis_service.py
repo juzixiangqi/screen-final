@@ -368,33 +368,33 @@ _analysis_service: Optional[VideoAnalysisService] = None
 def get_analysis_service(num_frames: int = None) -> VideoAnalysisService:
     """
     获取全局分析服务实例
-    
+
     Args:
         num_frames: AI分析提取帧数，传入时将更新配置
     """
     global _analysis_service
-    
+
     if _analysis_service is None:
-        # 尝试从配置文件读取参数
+        # 尝试从多通道配置文件读取参数
         frames = num_frames or 5
-        
+
         try:
-            from config.config_manager import ConfigManager
-            config_manager = ConfigManager()
+            from config.multi_channel_config_manager import MultiChannelConfigManager
+            config_manager = MultiChannelConfigManager()
             if config_manager.config_exists():
                 config = config_manager.load_config()
-                frames = getattr(config, 'ai_analysis_frames', 5)
+                frames = config.common.ai_analysis_frames if hasattr(config.common, 'ai_analysis_frames') else 5
         except Exception as e:
             logger.debug(f"读取配置失败，使用默认值: {e}")
-        
+
         _analysis_service = VideoAnalysisService(
-            num_frames=frames, 
+            num_frames=frames,
             auto_start=True
         )
     elif num_frames is not None:
         # 更新帧数配置
         _analysis_service.num_frames = num_frames
-    
+
     return _analysis_service
 
 

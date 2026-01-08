@@ -17,6 +17,8 @@ dependencies = [
     "pydantic-settings>=2.0.0",
     "httpx>=0.27.0",
     "imageio[pyav]>=2.34.0",
+    "minio>=7.0.0",
+    "pika>=1.3.0",
 ]
 [[tool.uv.index]]
 name = "tencent"

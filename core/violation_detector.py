@@ -80,10 +80,46 @@ class ViolationDetector:
         self.rules.append(rule)
         logger.info(f"添加规则: {rule.get_rule_description()}")
     
+    def check_violations(self, context: Dict[str, Any]) -> List[ViolationEvent]:
+        """
+        检查违规（统一的违规检测接口）
+
+        这是多通道引擎调用的主要方法，从 context 中提取所需信息进行违规检测。
+
+        Args:
+            context: 检查上下文，应包含:
+                - door_id: 区域ID（门ID或通道ID）
+                - detections: 检测结果列表
+                - tracked_objects: 跟踪对象字典
+                - frame: 当前帧（可选）
+                - frame_timestamp: 帧时间戳（可选）
+
+        Returns:
+            违规事件列表
+        """
+        violations = []
+
+        # 遍历所有启用的规则进行检查
+        for rule in self.rules:
+            if rule.is_enabled():
+                try:
+                    violation = rule.check_violation(context)
+                    if violation:
+                        violations.append(violation)
+                        self.violation_history.append(violation)
+                        logger.warning(
+                            f"检测到违规: {violation.violation_type} - "
+                            f"{violation.details.get('description', '')}"
+                        )
+                except Exception as e:
+                    logger.error(f"规则 {rule.rule_name} 检查异常: {e}", exc_info=True)
+
+        return violations
+
     def detect_violations(self, door_id: str, detections: List[DetectionResult],
                          door_tracker, door_area: tuple, warning_light_area: tuple) -> List[ViolationEvent]:
         """
-        检测违规行为
+        检测违规行为（旧方法，保留用于向后兼容）
 
         Args:
             door_id: 门编号

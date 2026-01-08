@@ -21,9 +21,10 @@ import cv2
 import numpy as np
 
 import torch
-from config.config_manager import ConfigManager
+from config.multi_channel_config import MultiChannelSystemConfig
+from config.multi_channel_config_manager import MultiChannelConfigManager
 from web.init_handler import InitHandler
-from core.monitor_engine import MonitorEngine
+from core.multi_channel_engine import MultiChannelMonitorEngine
 
 
 logging.basicConfig(level=logging.INFO)
@@ -50,10 +51,10 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 # 配置模板
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-# 全局变量
-config_manager = ConfigManager()
+# 全局变量（多通道系统）
+multi_channel_config_manager = MultiChannelConfigManager()
 init_handler = InitHandler()
-monitor_engine: MonitorEngine = None
+multi_channel_engine: MultiChannelMonitorEngine = None
 monitor_thread: threading.Thread = None
 
 
@@ -73,23 +74,28 @@ class ConfigData(BaseModel):
 
 @app.get('/', response_class=HTMLResponse)
 async def index(request: Request):
-    """主页"""
-    if not config_manager.config_exists():
-        return templates.TemplateResponse('init.html', {"request": request})
+    """主页 - 多通道系统"""
+    # 检查多通道配置
+    if multi_channel_config_manager.config_exists():
+        return templates.TemplateResponse('monitor_multi.html', {"request": request})
     else:
-        return templates.TemplateResponse('monitor.html', {"request": request})
+        # 无配置,显示初始化页面
+        return templates.TemplateResponse('init_multi.html', {"request": request})
 
 
 @app.get('/init', response_class=HTMLResponse)
 async def init_page(request: Request):
-    """初始化页面"""
-    return templates.TemplateResponse('init.html', {"request": request})
+    """初始化页面 - 多通道配置"""
+    return templates.TemplateResponse('init_multi.html', {"request": request})
 
 
 @app.get('/monitor', response_class=HTMLResponse)
 async def monitor_page(request: Request):
-    """监控页面"""
-    return templates.TemplateResponse('monitor.html', {"request": request})
+    """监控页面 - 多通道系统"""
+    # 如果没有配置,重定向到初始化页面
+    if not multi_channel_config_manager.config_exists():
+        return templates.TemplateResponse('init_multi.html', {"request": request})
+    return templates.TemplateResponse('monitor_multi.html', {"request": request})
 
 
 @app.get('/violations', response_class=HTMLResponse)
@@ -158,62 +164,54 @@ async def get_first_frame(data: VideoSourceRequest):
         return {'success': False, 'message': str(e)}
 
 
-@app.post('/api/init/save_config')
-async def save_config(request: Request):
-    """保存初始化配置"""
-    try:
-        config_data = await request.json()
-        result = init_handler.save_initialization_config(config_data)
-        return result
-    
-    except Exception as e:
-        logger.error(f"保存配置失败: {e}")
-        return {'success': False, 'message': str(e)}
-
-
 # === 监控相关API ===
 
 @app.post('/api/monitor/start')
 async def start_monitor():
-    """启动监控"""
-    global monitor_engine, monitor_thread
-    
+    """启动多通道监控"""
+    global multi_channel_engine, monitor_thread
+
     try:
-        if monitor_engine and monitor_engine.is_running:
+        if multi_channel_engine and multi_channel_engine.is_running:
             return {'success': False, 'message': '监控已在运行中'}
-        
-        # 加载配置
-        if not config_manager.config_exists():
+
+        # 加载多通道配置
+        if not multi_channel_config_manager.config_exists():
             return {'success': False, 'message': '配置文件不存在，请先初始化'}
-        
-        config_manager.load_config()
-        
-        # 创建监控引擎
-        monitor_engine = MonitorEngine(config_manager)
-        
-        # 在新线程中启动监控
-        monitor_thread = threading.Thread(target=monitor_engine.run, daemon=True)
-        monitor_thread.start()
-        
-        return {'success': True, 'message': '监控启动成功'}
-    
+
+        config = multi_channel_config_manager.load_config()
+
+        # 创建多通道监控引擎
+        multi_channel_engine = MultiChannelMonitorEngine(config)
+
+        # 初始化引擎
+        if not multi_channel_engine.initialize():
+            return {'success': False, 'message': '监控引擎初始化失败'}
+
+        # 启动监控
+        multi_channel_engine.start()
+
+        return {'success': True, 'message': '多通道监控启动成功'}
+
     except Exception as e:
         logger.error(f"启动监控失败: {e}")
+        import traceback
+        traceback.print_exc()
         return {'success': False, 'message': str(e)}
 
 
 @app.post('/api/monitor/stop')
 async def stop_monitor():
-    """停止监控"""
-    global monitor_engine
-    
+    """停止多通道监控"""
+    global multi_channel_engine
+
     try:
-        if not monitor_engine or not monitor_engine.is_running:
+        if not multi_channel_engine or not multi_channel_engine.is_running:
             return {'success': False, 'message': '监控未运行'}
-        
-        monitor_engine.stop()
+
+        multi_channel_engine.stop()
         return {'success': True, 'message': '监控停止成功'}
-    
+
     except Exception as e:
         logger.error(f"停止监控失败: {e}")
         return {'success': False, 'message': str(e)}
@@ -221,64 +219,104 @@ async def stop_monitor():
 
 @app.get('/api/monitor/status')
 async def get_monitor_status():
-    """获取监控状态"""
+    """获取监控状态(兼容旧API)"""
     try:
-        if not monitor_engine:
+        if not multi_channel_engine:
             return {'is_running': False}
-        
-        status = monitor_engine.get_status()
-        return status
-    
+
+        stats = multi_channel_engine.get_all_stats()
+        return {
+            'is_running': multi_channel_engine.is_running,
+            'channels': stats
+        }
+
     except Exception as e:
         logger.error(f"获取监控状态失败: {e}")
         return {'success': False, 'message': str(e)}
 
 
+@app.get('/api/monitor/stats')
+async def get_monitor_stats():
+    """获取所有通道的统计信息"""
+    try:
+        if not multi_channel_engine:
+            return {'channels': []}
+
+        stats = multi_channel_engine.get_all_stats()
+        return {'channels': stats}
+
+    except Exception as e:
+        logger.error(f"获取统计信息失败: {e}")
+        return {'success': False, 'message': str(e)}
+
+
 def generate_video_frames():
     """
-    生成MJPEG视频流帧
-    尽可能快地输出帧，不做额外限制
+    生成MJPEG视频流帧 (已废弃,保留用于兼容)
     """
     while True:
-        if monitor_engine and monitor_engine.is_running:
-            frame = monitor_engine.get_current_frame()
+        if multi_channel_engine and multi_channel_engine.is_running:
+            # 获取第一个激活通道的帧
+            channels = multi_channel_engine.get_active_channels()
+            if channels:
+                frame = multi_channel_engine.get_channel_frame(channels[0].channel_id)
+                if frame is not None:
+                    ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
+                    if ret:
+                        yield (b'--frame\r\n'
+                               b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+                    time.sleep(0.001)
+                    continue
+
+        # 占位图
+        placeholder = create_placeholder_frame("Multi-Channel Monitor")
+        ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ret:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+        time.sleep(0.5)
+
+
+def generate_channel_frames(channel_id: str):
+    """
+    生成指定通道的MJPEG视频流帧
+
+    Args:
+        channel_id: 通道ID
+    """
+    while True:
+        if multi_channel_engine and multi_channel_engine.is_running:
+            frame = multi_channel_engine.get_channel_frame(channel_id)
             if frame is not None:
-                # 将帧编码为JPEG
                 ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
                 if ret:
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-                
-                # 极短等待以避免100% CPU占用，但不影响帧率
-                time.sleep(0.001)  # 1ms
-            else:
-                # 没有新帧，短暂等待
                 time.sleep(0.001)
-        else:
-            # 监控未运行时输出占位图
-            placeholder = create_placeholder_frame("Monitor Not Started")
-            ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
-            if ret:
-                yield (b'--frame\r\n'
-                       b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-            time.sleep(0.5)  # 占位图不需要高帧率
+                continue
+
+        # 占位图
+        placeholder = create_placeholder_frame(f"Channel {channel_id}")
+        ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
+        if ret:
+            yield (b'--frame\r\n'
+                   b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
+        time.sleep(0.5)
 
 
 def create_placeholder_frame(text: str) -> np.ndarray:
     """
     创建占位图帧
-    
+
     Args:
         text: 显示文本
-        
+
     Returns:
         占位图帧
     """
-    # 创建720p的黑色背景
     frame = np.zeros((720, 1280, 3), dtype=np.uint8)
-    frame[:] = (40, 40, 40)  # 深灰色背景
-    
-    # 添加文本
+    frame[:] = (40, 40, 40)
+
     font = cv2.FONT_HERSHEY_SIMPLEX
     font_scale = 1.5
     thickness = 3
@@ -286,17 +324,31 @@ def create_placeholder_frame(text: str) -> np.ndarray:
     text_x = (1280 - text_size[0]) // 2
     text_y = (720 + text_size[1]) // 2
     cv2.putText(frame, text, (text_x, text_y), font, font_scale, (200, 200, 200), thickness)
-    
+
     return frame
 
 
 @app.get('/api/monitor/video_feed')
 async def video_feed():
     """
-    MJPEG视频流端点
+    MJPEG视频流端点 (兼容旧API,返回第一个激活通道)
     """
     return StreamingResponse(
         generate_video_frames(),
+        media_type='multipart/x-mixed-replace; boundary=frame'
+    )
+
+
+@app.get('/api/channel/{channel_id}/video_feed')
+async def channel_video_feed(channel_id: str):
+    """
+    指定通道的MJPEG视频流端点
+
+    Args:
+        channel_id: 通道ID
+    """
+    return StreamingResponse(
+        generate_channel_frames(channel_id),
         media_type='multipart/x-mixed-replace; boundary=frame'
     )
 
@@ -305,40 +357,45 @@ async def video_feed():
 
 @app.get('/api/violations/list')
 async def get_violations(limit: int = Query(default=100)):
-    """获取违规记录列表"""
+    """获取违规记录列表（从多通道引擎聚合）"""
     try:
-        if not monitor_engine or not monitor_engine.violation_detector:
-            return {'violations': []}
-        
-        violations = monitor_engine.violation_detector.get_violation_history(limit)
-        
-        return {'violations': violations}
-    
+        all_violations = []
+
+        if multi_channel_engine:
+            # 从所有通道收集违规记录
+            for channel_id, channel_engine in multi_channel_engine.channels.items():
+                if hasattr(channel_engine, 'violation_detector') and channel_engine.violation_detector:
+                    violations = channel_engine.violation_detector.get_violation_history(limit)
+                    all_violations.extend(violations)
+
+        # 按时间戳排序（最新的在前）
+        all_violations.sort(key=lambda v: v.get('timestamp', 0), reverse=True)
+
+        # 限制返回数量
+        return {'violations': all_violations[:limit]}
+
     except Exception as e:
         logger.error(f"获取违规记录失败: {e}")
-        return {'success': False, 'message': str(e)}
+        return {'violations': []}
 
 
 @app.get('/api/violations/video/{filename:path}')
 async def get_violation_video(filename: str, request: Request):
     """获取/播放违规视频，支持Range请求用于流媒体播放"""
     try:
-        if not config_manager.config:
-            # 尝试加载配置
-            if config_manager.config_exists():
-                config_manager.load_config()
-            else:
-                return JSONResponse({'success': False, 'message': '配置未加载'}, status_code=400)
-        
-        # 获取违规视频存储路径
-        violation_video_path = config_manager.config.violation_video_path
-        
+        # 从多通道配置获取违规视频存储路径
+        if not multi_channel_config_manager.config_exists():
+            return JSONResponse({'success': False, 'message': '配置未加载'}, status_code=400)
+
+        config = multi_channel_config_manager.load_config()
+        violation_video_path = config.common.violation_video_path
+
         # 处理相对路径：转换为绝对路径
         if not os.path.isabs(violation_video_path):
             # 相对路径基于项目根目录
             project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             violation_video_path = os.path.join(project_root, violation_video_path)
-        
+
         # 在多个目录中查找视频文件（AI分析后视频会被移动）
         search_dirs = [
             violation_video_path,                                    # 原始违规目录
@@ -425,29 +482,106 @@ async def get_violation_video(filename: str, request: Request):
 
 @app.get('/api/config')
 async def get_config():
-    """获取系统配置"""
+    """获取系统配置（返回多通道配置）"""
     try:
-        if not config_manager.config_exists():
-            return {'success': False, 'message': '配置文件不存在'}
-        
-        config = config_manager.load_config()
-        return {'success': True, 'config': config.model_dump()}
-    
+        if multi_channel_config_manager.config_exists():
+            config = multi_channel_config_manager.load_config()
+            return {'success': True, 'config': config.model_dump()}
+
+        return {'success': False, 'message': '配置文件不存在'}
+
     except Exception as e:
-        logger.error(f"获取配置失败: {e}")
+        logger.error(f"获取配置失败: {e}", exc_info=True)
         return {'success': False, 'message': str(e)}
 
 
 @app.put('/api/config')
 async def update_config(request: Request):
-    """更新系统配置"""
+    """更新系统配置（仅更新通用配置部分）"""
     try:
         updates = await request.json()
-        config_manager.update_config(updates)
-        return {'success': True, 'message': '配置更新成功'}
-    
+        # 多通道配置不支持部分更新，需要重新保存完整配置
+        return {'success': False, 'message': '多通道配置不支持部分更新，请使用初始化页面重新配置'}
+
     except Exception as e:
         logger.error(f"更新配置失败: {e}")
+        return {'success': False, 'message': str(e)}
+
+
+# === 多通道配置相关API ===
+
+@app.get('/api/init/multi_config')
+async def get_multi_config():
+    """获取多通道配置（用于初始化页面预填充）"""
+    try:
+        if multi_channel_config_manager.config_exists():
+            config = multi_channel_config_manager.load_config()
+            return {'success': True, 'config': config.model_dump()}
+        else:
+            # 返回空配置，前端使用默认值
+            return {'success': True, 'config': None}
+
+    except Exception as e:
+        logger.error(f"获取多通道配置失败: {e}", exc_info=True)
+        return {'success': False, 'message': str(e)}
+
+
+@app.post('/api/init/get_channel_frame')
+async def get_channel_frame(request: Request):
+    """获取指定通道的视频第一帧"""
+    try:
+        data = await request.json()
+        channel_id = data.get('channel_id')
+        video_source = data.get('video_source')
+
+        logger.info(f"接收到通道 {channel_id} 的视频帧请求")
+
+        if not video_source or not video_source.get('path'):
+            logger.error(f"通道 {channel_id}: 视频源路径为空")
+            return {'success': False, 'message': '视频源路径不能为空'}
+
+        if not video_source.get('path').strip():
+            logger.error(f"通道 {channel_id}: 视频源路径为空白字符串")
+            return {'success': False, 'message': '视频源路径不能为空'}
+
+        frame_base64 = init_handler.get_first_frame_from_source(
+            video_source.get('type'),
+            video_source.get('path')
+        )
+
+        if frame_base64:
+            logger.info(f"通道 {channel_id}: 成功获取视频帧")
+            return {'success': True, 'frame': frame_base64}
+        else:
+            logger.error(f"通道 {channel_id}: 无法获取视频帧")
+            return {'success': False, 'message': '无法获取视频帧，请检查视频源地址是否正确'}
+
+    except Exception as e:
+        logger.error(f"获取通道视频帧失败: {e}", exc_info=True)
+        return {'success': False, 'message': f'获取视频帧失败: {str(e)}'}
+
+
+@app.post('/api/init/save_multi_config')
+async def save_multi_config(request: Request):
+    """保存多通道配置"""
+    try:
+        from config.multi_channel_config import MultiChannelSystemConfig
+
+        config_data = await request.json()
+
+        # 创建配置对象
+        config = MultiChannelSystemConfig(**config_data)
+
+        # 保存配置
+        multi_channel_config_manager.save_config(config)
+
+        logger.info("多通道配置保存成功")
+        return {'success': True, 'message': '配置保存成功'}
+
+    except Exception as e:
+        logger.error(f"保存多通道配置失败: {e}")
+        import traceback
+        traceback.print_exc()
         return {'success': False, 'message': str(e)}
 
 

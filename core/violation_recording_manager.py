@@ -81,16 +81,16 @@ class ViolationRecordingManager:
     3. 只有当前任务完成后，才创建新任务
     """
     
-    # 默认录制配置
-    DEFAULT_PRE_SECONDS = 2.0   # 违规发生前的秒数
-    DEFAULT_POST_SECONDS = 2.0  # 违规发生后的秒数
-    
+    # 默认录制配置(增加时长以捕获更多视频内容)
+    DEFAULT_PRE_SECONDS = 5.0   # 违规发生前的秒数(从2秒增加到5秒)
+    DEFAULT_POST_SECONDS = 5.0  # 违规发生后的秒数(从2秒增加到5秒)
+
     # 各违规类型的录制配置
     VIOLATION_RECORD_CONFIG = {
-        'multi_person': {'pre_seconds': 3.0, 'post_seconds': 3.0},
-        'warning_light': {'pre_seconds': 2.0, 'post_seconds': 2.0},
-        'squat': {'pre_seconds': 2.0, 'post_seconds': 2.0},
-        'person_in_area': {'pre_seconds': 2.0, 'post_seconds': 2.0},
+        'multi_person': {'pre_seconds': 5.0, 'post_seconds': 5.0},
+        'warning_light': {'pre_seconds': 5.0, 'post_seconds': 5.0},
+        'squat': {'pre_seconds': 5.0, 'post_seconds': 5.0},
+        'person_in_area': {'pre_seconds': 5.0, 'post_seconds': 5.0},
     }
     
     def __init__(self):
