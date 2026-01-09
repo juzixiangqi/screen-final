@@ -1,0 +1,12 @@
+{
+  "permissions": {
+    "allow": [
+      "Bash(choco install:*)",
+      "Bash(where ffmpeg)",
+      "Bash(uv pip install:*)",
+      "Bash(ffmpeg:*)",
+      "Bash(uv run python:*)",
+      "Bash(uv add:*)"
+    ]
+  }
+}

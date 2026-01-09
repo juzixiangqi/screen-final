@@ -19,6 +19,13 @@ dependencies = [
     "imageio[pyav]>=2.34.0",
     "minio>=7.0.0",
     "pika>=1.3.0",
+    # WebRTC和视频流
+    "aiortc>=1.6.0",
+    "av>=12.0.0",
+    # 性能优化
+    "psutil>=6.0.0",
+    "ffmpeg-python>=0.2.0",
+    "requests>=2.32.5",
 ]
 [[tool.uv.index]]
 name = "tencent"

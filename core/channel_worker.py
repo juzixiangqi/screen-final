@@ -1,0 +1,491 @@
+"""
+通道Worker进程
+每个通道运行在独立的Python进程中,拥有独立的GIL和YOLO推理实例
+"""
+
+import multiprocessing
+import logging
+import time
+import traceback
+import asyncio
+from typing import Optional
+import numpy as np
+import cv2
+
+from config.multi_channel_config import ChannelConfig, MultiChannelSystemConfig
+from core.video_input import VideoInput
+from core.detector import YOLODetector
+from core.tracker import ObjectTracker
+from core.violation_detector import ViolationDetector
+from core.video_buffer import BufferManager
+from core.violation_recording_manager import ViolationRecordingManager
+from core.frame_rate_controller import FrameRateControllerFactory
+from core.webrtc_video_track import AsyncFrameSource, YOLOVideoStreamTrack
+from core.ipc_handler import IPCHandler, IPCStatus
+
+
+logger = logging.getLogger(__name__)
+
+
+class ChannelWorker(multiprocessing.Process):
+    """
+    通道Worker进程
+
+    职责:
+    - 独立运行一路视频流的完整处理流程
+    - 视频采集 → YOLO推理 → 绘制检测框 → WebRTC推流
+    - 通过IPC报告状态到主进程
+    - 响应主进程的控制命令
+
+    架构:
+    - 每个Worker运行在独立的Python进程中
+    - 拥有独立的GIL,不与其他Worker竞争
+    - 独立的YOLO模型实例
+    - 独立的VideoStreamTrack用于WebRTC推流
+    """
+
+    def __init__(
+        self,
+        channel_config: ChannelConfig,
+        common_config: MultiChannelSystemConfig,
+        worker_id: int = 0
+    ):
+        """
+        初始化Worker进程
+
+        Args:
+            channel_config: 通道配置
+            common_config: 公共配置
+            worker_id: Worker ID(用于重启计数)
+        """
+        super().__init__()
+        self.channel_config = channel_config
+        self.common_config = common_config
+        self.worker_id = worker_id
+
+        self.channel_id = channel_config.channel_id
+        self.daemon = True  # 设置为守护进程,主进程退出时自动结束
+
+        # 进程控制
+        self.is_running = multiprocessing.Event()
+        self.should_stop = multiprocessing.Event()
+
+        # IPC(在start()后创建,避免跨进程问题)
+        self.ipc: Optional[IPCHandler] = None
+
+        # 组件(在run()中初始化)
+        self.video_input: Optional[VideoInput] = None
+        self.detector: Optional[YOLODetector] = None
+        self.tracker: Optional[ObjectTracker] = None
+        self.violation_detector: Optional[ViolationDetector] = None
+        self.buffer_manager: Optional[BufferManager] = None
+        self.recording_manager: Optional[ViolationRecordingManager] = None
+        self.frame_controller = None  # 帧率控制器
+        self.frame_source: Optional[AsyncFrameSource] = None  # WebRTC帧源
+        self.webrtc_track: Optional[YOLOVideoStreamTrack] = None  # WebRTC Track
+
+        # 统计信息
+        self.frame_count = 0
+        self.violation_count = 0
+        self.start_time = 0
+        self.last_fps_update = 0
+
+    def run(self):
+        """
+        Worker进程主循环
+
+        流程:
+        1. 初始化所有组件
+        2. 启动帧率控制器
+        3. 主循环: 读取帧 → 检测 → 标注 → 推流 → 帧率控制
+        4. 异常处理和资源清理
+        """
+        process_name = f"Worker-{self.channel_id}"
+        multiprocessing.current_process().name = process_name
+
+        # 配置进程日志
+        self._setup_logging()
+
+        logger.info(f"{'='*60}")
+        logger.info(f"Worker进程启动: {self.channel_id} (Worker ID: {self.worker_id})")
+        logger.info(f"通道名称: {self.channel_config.channel_name}")
+        logger.info(f"视频源: {self.channel_config.video_source.path}")
+        logger.info(f"{'='*60}")
+
+        try:
+            # 1. 初始化IPC
+            self.ipc = IPCHandler(self.channel_id)
+            logger.info(f"IPC已初始化: {self.channel_id}")
+
+            # 2. 初始化所有组件
+            if not self._initialize_components():
+                logger.error(f"组件初始化失败: {self.channel_id}")
+                self.ipc.report_error("组件初始化失败", traceback.format_exc())
+                return
+
+            # 3. 启动主循环
+            self.is_running.set()
+            self.start_time = time.time()
+            self.last_fps_update = self.start_time
+
+            logger.info(f"Worker主循环开始: {self.channel_id}")
+            self._main_loop()
+
+        except KeyboardInterrupt:
+            logger.info(f"收到键盘中断: {self.channel_id}")
+        except Exception as e:
+            logger.error(f"Worker异常: {self.channel_id}, 错误: {e}", exc_info=True)
+            if self.ipc:
+                self.ipc.report_error(str(e), traceback.format_exc())
+        finally:
+            # 4. 清理资源
+            self._cleanup()
+            logger.info(f"Worker进程已退出: {self.channel_id}")
+
+    def _setup_logging(self):
+        """配置进程日志"""
+        # 使用多进程安全的方式输出日志
+        logging.basicConfig(
+            level=logging.INFO,
+            format=f'%(asctime)s - {self.channel_id} - %(name)s - %(levelname)s - %(message)s',
+            handlers=[
+                logging.StreamHandler()
+            ]
+        )
+
+    def _initialize_components(self) -> bool:
+        """初始化所有组件"""
+        try:
+            # 1. 初始化视频输入
+            logger.info(f"[1/7] 初始化视频输入...")
+            self.video_input = VideoInput(
+                source_type=self.channel_config.video_source.type,
+                source_path=self.channel_config.video_source.path
+            )
+
+            if not self.video_input.start():
+                logger.error(f"视频源打开失败: {self.channel_config.video_source.path}")
+                return False
+
+            fps = self.video_input.get_fps()
+            logger.info(f"✅ 视频输入已初始化, fps={fps}")
+
+            # 2. 初始化YOLO检测器
+            logger.info(f"[2/7] 初始化YOLO检测器...")
+            self.detector = YOLODetector(
+                model_path=self.common_config.model_path,
+                confidence_threshold=self.common_config.detection_confidence,
+                imgsz=self.common_config.yolo_imgsz
+            )
+            self.detector.load_model()
+            logger.info(f"✅ YOLO检测器已初始化")
+
+            # 3. 初始化跟踪器
+            logger.info(f"[3/7] 初始化跟踪器...")
+            self.tracker = ObjectTracker(
+                max_age=self.common_config.tracking_max_age,
+                min_hits=self.common_config.tracking_min_hits
+            )
+            logger.info(f"✅ 跟踪器已初始化")
+
+            # 4. 初始化违规检测器
+            logger.info(f"[4/7] 初始化违规检测器...")
+            # 使用通道的违规规则,如果为空则使用common的规则
+            rules = self.channel_config.violation_rules
+            if not rules:
+                rules = self.common_config.violation_rules
+
+            self.violation_detector = ViolationDetector(
+                rules_config=rules
+            )
+            logger.info(f"✅ 违规检测器已初始化")
+
+            # 5. 初始化缓冲区管理器
+            logger.info(f"[5/7] 初始化缓冲区管理器...")
+            self.buffer_manager = BufferManager(
+                duration=self.common_config.buffer_duration,
+                fps=fps if fps and fps > 0 else 30.0,
+                max_buffer_size_mb=self.common_config.max_buffer_size_mb
+            )
+            logger.info(f"✅ 缓冲区管理器已初始化")
+
+            # 6. 初始化录制管理器
+            logger.info(f"[6/7] 初始化录制管理器...")
+            self.recording_manager = ViolationRecordingManager(
+                buffer_manager=self.buffer_manager,
+                save_path=self.common_config.violation_video_path
+            )
+            logger.info(f"✅ 录制管理器已初始化")
+
+            # 7. 初始化帧率控制器和WebRTC组件
+            logger.info(f"[7/7] 初始化帧率控制器和WebRTC...")
+
+            # 根据视频源类型创建合适的帧率控制器
+            if self.channel_config.video_source.type == 'file':
+                # 本地视频: 使用高精度帧率控制
+                source_fps = fps if fps and fps > 0 else 30.0
+                self.frame_controller = FrameRateControllerFactory.create(
+                    source_type='file',
+                    source_fps=source_fps
+                )
+                self.frame_controller.start()
+                logger.info(f"✅ 高精度帧率控制器已启动, 目标fps={source_fps}")
+
+            elif self.channel_config.video_source.type == 'camera':
+                # 摄像头: 使用实时处理器
+                self.frame_controller = FrameRateControllerFactory.create(
+                    source_type='camera'
+                )
+                logger.info(f"✅ 实时帧处理器已启动")
+
+            else:
+                logger.error(f"不支持的视频源类型: {self.channel_config.video_source.type}")
+                return False
+
+            # 创建WebRTC帧源和Track(在独立线程中运行)
+            # 注意: 这里需要asyncio事件循环,后续集成WebRTC时启用
+            # self.frame_source = AsyncFrameSource()
+            # self.webrtc_track = YOLOVideoStreamTrack(
+            #     channel_id=self.channel_id,
+            #     frame_source=self.frame_source,
+            #     fps=fps if fps and fps > 0 else 30.0
+            # )
+            logger.info(f"✅ 帧率控制器已初始化")
+
+            return True
+
+        except Exception as e:
+            logger.error(f"组件初始化异常: {e}", exc_info=True)
+            return False
+
+    def _main_loop(self):
+        """主处理循环"""
+        logger.info(f"进入主循环: {self.channel_id}")
+
+        last_heartbeat = time.time()
+        heartbeat_interval = 1.0  # 每秒发送一次心跳
+
+        while self.is_running.is_set() and not self.should_stop.is_set():
+            loop_start = time.time()
+
+            # 1. 检查控制命令
+            control_msg = self.ipc.receive_control(timeout=0.001)
+            if control_msg:
+                self._handle_control_command(control_msg)
+
+            # 2. 读取视频帧
+            ret, frame = self.video_input.read()
+            if not ret:
+                logger.warning(f"无法读取帧: {self.channel_id}")
+                time.sleep(0.01)
+                continue
+
+            # 3. YOLO检测
+            detections = self.detector.detect(frame)
+
+            # 4. 更新跟踪器
+            tracked_objects = self.tracker.update(detections, frame)
+
+            # 5. 违规检测
+            context = {
+                'door_id': self.channel_id,
+                'detections': detections,
+                'tracked_objects': tracked_objects,
+                'frame': frame,
+                'frame_timestamp': time.time()
+            }
+
+            violations = self.violation_detector.check_violations(context)
+
+            # 6. 处理违规事件
+            if violations:
+                for violation in violations:
+                    logger.info(f"检测到违规: {violation.violation_type}")
+                    self.violation_count += 1
+
+                    # 触发录制
+                    if self.recording_manager:
+                        completed_task = self.recording_manager.on_violation_detected(
+                            door_id=self.channel_id,
+                            violation_type=violation.violation_type,
+                            event_timestamp=violation.event_timestamp or time.time(),
+                            current_timestamp=time.time()
+                        )
+
+                        if completed_task:
+                            # TODO: 保存违规视频(异步)
+                            pass
+
+            # 7. 添加帧到缓冲区
+            if self.buffer_manager:
+                self.buffer_manager.add_frame(frame, time.time())
+
+            # 8. 绘制检测框和标注
+            annotated_frame = self._draw_detections(frame, detections)
+
+            # 9. 通过共享内存发送帧到主进程(用于Web显示)
+            if self.ipc and self.channel_config.stream_active:
+                try:
+                    frame_buffer = self.ipc.get_frame_buffer()
+                    frame_buffer.put_frame(annotated_frame)
+                except Exception as e:
+                    logger.debug(f"共享内存写入失败: {e}")
+
+            # 10. 发送到WebRTC(如果启用)
+            # if self.frame_source:
+            #     asyncio.run(self.frame_source.put_frame(annotated_frame))
+
+            # 11. 帧率控制
+            if self.channel_config.video_source.type == 'file':
+                # 本地视频: 精确控制帧率
+                self.frame_controller.wait_for_next_frame()
+            else:
+                # 摄像头: 最新帧优先,不sleep
+                pass
+
+            # 12. 更新统计
+            self.frame_count += 1
+
+            # 13. 定期发送心跳和状态报告
+            if time.time() - last_heartbeat >= heartbeat_interval:
+                self.ipc.send_heartbeat()
+                self._report_status()
+                last_heartbeat = time.time()
+
+    def _handle_control_command(self, command: dict):
+        """处理控制命令"""
+        cmd_type = command.get('type')
+
+        if cmd_type == 'stop':
+            logger.info(f"收到停止命令: {self.channel_id}")
+            self.is_running.clear()
+            self.should_stop.set()
+
+        elif cmd_type == 'restart':
+            logger.info(f"收到重启命令: {self.channel_id}")
+            self.is_running.clear()
+            self.should_stop.set()
+
+    def _report_status(self):
+        """报告状态到主进程"""
+        status = IPCStatus(self.channel_id)
+        status.is_running = self.is_running.is_set()
+        status.frame_count = self.frame_count
+        status.violation_count = self.violation_count
+
+        # 计算fps
+        elapsed = time.time() - self.start_time
+        if elapsed > 0:
+            status.fps = self.frame_count / elapsed
+
+        self.ipc.report_status(status)
+
+    def _draw_detections(self, frame: np.ndarray, detections) -> np.ndarray:
+        """在帧上绘制检测框和标注"""
+        annotated_frame = frame.copy()
+
+        for detection in detections:
+            # 绘制边界框
+            x1, y1, x2, y2 = detection.bbox
+            cv2.rectangle(annotated_frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2)
+
+            # 绘制标签
+            label = f"{detection.class_name}: {detection.confidence:.2f}"
+            cv2.putText(annotated_frame, label, (int(x1), int(y1) - 10),
+                       cv2.FONT_HERSHEY_SIMPLEX, 0.5, (0, 255, 0), 2)
+
+        # 绘制统计信息
+        info_text = f"Frame: {self.frame_count} | FPS: {self.frame_count/(time.time()-self.start_time):.1f}"
+        cv2.putText(annotated_frame, info_text, (10, 30),
+                   cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+
+        return annotated_frame
+
+    def _cleanup(self):
+        """清理资源"""
+        logger.info(f"清理资源: {self.channel_id}")
+
+        try:
+            # 停止视频输入
+            if self.video_input:
+                self.video_input.stop()
+
+            # 清理IPC
+            if self.ipc:
+                self.ipc.cleanup()
+
+            logger.info(f"✅ 资源已清理: {self.channel_id}")
+
+        except Exception as e:
+            logger.error(f"清理资源失败: {e}", exc_info=True)
+
+    def stop(self):
+        """停止Worker(从主进程调用)"""
+        logger.info(f"停止Worker: {self.channel_id}")
+        self.should_stop.set()
+        self.is_running.clear()
+
+        if self.ipc:
+            self.ipc.send_stop_command()
+
+
+# 测试代码
+if __name__ == "__main__":
+    import logging
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+
+    from config.multi_channel_config_manager import MultiChannelConfigManager
+
+    # 加载配置
+    config_manager = MultiChannelConfigManager()
+    config = config_manager.load_config()
+
+    if config and config.channels:
+        # 启动第一个通道的Worker进行测试
+        channel_config = config.channels[0]
+
+        worker = ChannelWorker(
+            channel_config=channel_config,
+            common_config=config.common,
+            worker_id=1
+        )
+
+        print(f"\n启动Worker: {channel_config.channel_id}")
+        worker.start()
+
+        try:
+            # 运行10秒
+            time.sleep(10)
+
+            # 停止Worker
+            print(f"\n停止Worker: {channel_config.channel_id}")
+            worker.stop()
+
+            # 等待Worker退出
+            worker.join(timeout=5)
+
+            if worker.is_alive():
+                print(f"⚠️ Worker仍在运行,强制终止")
+                worker.terminate()
+            else:
+                print(f"✅ Worker已正常退出")
+
+            # 输出统计
+            print(f"\n统计信息:")
+            print(f"  处理帧数: {worker.frame_count}")
+            print(f"  违规次数: {worker.violation_count}")
+            if worker.start_time > 0:
+                elapsed = time.time() - worker.start_time
+                print(f"  运行时长: {elapsed:.2f}秒")
+                print(f"  平均fps: {worker.frame_count/elapsed:.2f}")
+
+        except KeyboardInterrupt:
+            print(f"\n收到键盘中断,停止Worker")
+            worker.stop()
+            worker.join()
+    else:
+        print("❌ 未找到配置或通道")

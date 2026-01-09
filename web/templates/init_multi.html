@@ -1,0 +1,547 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>多通道系统初始化 - YOLO安防违规监控平台</title>
+    <link rel="stylesheet" href="/static/css/style.css">
+    <style>
+        * {
+            box-sizing: border-box;
+        }
+        body {
+            font-family: 'Microsoft YaHei', Arial, sans-serif;
+            margin: 0;
+            padding: 20px;
+            background-color: #f0f2f5;
+        }
+        .container {
+            max-width: 1600px;
+            margin: 0 auto;
+            background: white;
+            padding: 30px;
+            border-radius: 8px;
+            box-shadow: 0 2px 8px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+            border-bottom: 3px solid #1890ff;
+            padding-bottom: 10px;
+            margin-bottom: 30px;
+        }
+        .step {
+            margin: 30px 0;
+            padding: 20px;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+        }
+        .step-title {
+            font-size: 18px;
+            font-weight: bold;
+            color: #1890ff;
+            margin-bottom: 15px;
+        }
+        .form-group {
+            margin: 15px 0;
+        }
+        label {
+            display: block;
+            margin-bottom: 5px;
+            font-weight: 500;
+        }
+        input, select, textarea {
+            width: 100%;
+            padding: 8px;
+            border: 1px solid #d9d9d9;
+            border-radius: 4px;
+            box-sizing: border-box;
+        }
+        button {
+            padding: 10px 20px;
+            background-color: #1890ff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin-right: 10px;
+        }
+        button:hover {
+            background-color: #40a9ff;
+        }
+        button:disabled {
+            background-color: #d9d9d9;
+            cursor: not-allowed;
+        }
+        .btn-success {
+            background-color: #52c41a;
+        }
+        .btn-success:hover {
+            background-color: #73d13d;
+        }
+        .btn-danger {
+            background-color: #ff4d4f;
+        }
+        .btn-danger:hover {
+            background-color: #ff7875;
+        }
+        .channel-card {
+            border: 1px solid #d9d9d9;
+            border-radius: 8px;
+            padding: 20px;
+            margin: 15px 0;
+            background: #fafafa;
+        }
+        .channel-card.active {
+            border-color: #1890ff;
+            background: #e6f7ff;
+        }
+        .channel-header {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            margin-bottom: 15px;
+        }
+        .channel-title {
+            font-size: 16px;
+            font-weight: bold;
+        }
+        .channel-toggle {
+            display: flex;
+            align-items: center;
+            gap: 10px;
+        }
+        .toggle-switch {
+            position: relative;
+            width: 50px;
+            height: 24px;
+        }
+        .toggle-switch input {
+            opacity: 0;
+            width: 0;
+            height: 0;
+        }
+        .slider {
+            position: absolute;
+            cursor: pointer;
+            top: 0;
+            left: 0;
+            right: 0;
+            bottom: 0;
+            background-color: #ccc;
+            transition: .4s;
+            border-radius: 24px;
+        }
+        .slider:before {
+            position: absolute;
+            content: "";
+            height: 18px;
+            width: 18px;
+            left: 3px;
+            bottom: 3px;
+            background-color: white;
+            transition: .4s;
+            border-radius: 50%;
+        }
+        input:checked + .slider {
+            background-color: #1890ff;
+        }
+        input:checked + .slider:before {
+            transform: translateX(26px);
+        }
+        .channel-config {
+            display: none;
+            margin-top: 15px;
+        }
+        .channel-config.show {
+            display: block;
+        }
+        .instruction {
+            background-color: #e6f7ff;
+            border-left: 4px solid #1890ff;
+            padding: 12px;
+            margin: 15px 0;
+            border-radius: 4px;
+        }
+        .canvas-container {
+            position: relative;
+            display: inline-block;
+            margin: 20px 0;
+        }
+        #annotation-canvas {
+            border: 2px solid #1890ff;
+            cursor: crosshair;
+            max-width: 100%;
+        }
+        .annotation-list {
+            margin-top: 20px;
+        }
+        .annotation-item {
+            padding: 10px;
+            margin: 5px 0;
+            background: #f5f5f5;
+            border-left: 3px solid #1890ff;
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+        }
+        .rule-item {
+            padding: 15px;
+            margin: 10px 0;
+            background: #fafafa;
+            border: 1px solid #d9d9d9;
+            border-radius: 6px;
+        }
+        .rule-item.selected {
+            border-color: #52c41a;
+            background: #f6ffed;
+        }
+        .grid-2 {
+            display: grid;
+            grid-template-columns: 1fr 1fr;
+            gap: 20px;
+        }
+        .grid-3 {
+            display: grid;
+            grid-template-columns: 1fr 1fr 1fr;
+            gap: 20px;
+        }
+        @media (max-width: 1200px) {
+            .grid-2, .grid-3 {
+                grid-template-columns: 1fr;
+            }
+        }
+        .config-section {
+            background: #f9f9f9;
+            padding: 15px;
+            border-radius: 4px;
+            margin-bottom: 20px;
+        }
+        .config-section h4 {
+            margin-top: 0;
+            color: #1890ff;
+            border-bottom: 1px solid #d9d9d9;
+            padding-bottom: 10px;
+        }
+        .tabs {
+            display: flex;
+            border-bottom: 2px solid #d9d9d9;
+            margin-bottom: 20px;
+        }
+        .tab {
+            padding: 10px 20px;
+            cursor: pointer;
+            border-bottom: 2px solid transparent;
+            margin-bottom: -2px;
+        }
+        .tab.active {
+            border-bottom-color: #1890ff;
+            color: #1890ff;
+            font-weight: bold;
+        }
+        .tab-content {
+            display: none;
+        }
+        .tab-content.active {
+            display: block;
+        }
+        .summary-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin: 20px 0;
+        }
+        .summary-table th,
+        .summary-table td {
+            border: 1px solid #d9d9d9;
+            padding: 12px;
+            text-align: left;
+        }
+        .summary-table th {
+            background-color: #fafafa;
+            font-weight: bold;
+        }
+        .summary-table tr:nth-child(even) {
+            background-color: #f9f9f9;
+        }
+        .badge {
+            display: inline-block;
+            padding: 4px 8px;
+            border-radius: 4px;
+            font-size: 12px;
+            font-weight: bold;
+        }
+        .badge-success {
+            background-color: #52c41a;
+            color: white;
+        }
+        .badge-error {
+            background-color: #ff4d4f;
+            color: white;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 多通道监控系统初始化</h1>
+
+        <!-- 步骤指示器 -->
+        <div style="margin-bottom: 30px;">
+            <div style="display: flex; justify-content: space-between; position: relative;">
+                <div class="step-indicator" data-step="1">
+                    <div class="step-number">1</div>
+                    <div class="step-label">公共配置</div>
+                </div>
+                <div class="step-indicator" data-step="2">
+                    <div class="step-number">2</div>
+                    <div class="step-label">通道配置</div>
+                </div>
+                <div class="step-indicator" data-step="3">
+                    <div class="step-number">3</div>
+                    <div class="step-label">区域标注</div>
+                </div>
+                <div class="step-indicator" data-step="4">
+                    <div class="step-number">4</div>
+                    <div class="step-label">确认保存</div>
+                </div>
+            </div>
+        </div>
+
+        <!-- 步骤1: 公共配置 -->
+        <div class="step" id="step1">
+            <div class="step-title">步骤 1: 配置公共参数</div>
+            <div class="instruction">
+                💡 公共配置将应用于所有通道,包括模型路径、检测参数、MinIO和RabbitMQ连接等
+            </div>
+
+            <div class="grid-2">
+                <!-- 存储配置 -->
+                <div class="config-section">
+                    <h4>📦 MinIO对象存储</h4>
+                    <div class="form-group">
+                        <label>MinIO服务地址:</label>
+                        <input type="text" id="minio-endpoint" value="localhost:9000" placeholder="localhost:9000">
+                    </div>
+                    <div class="form-group">
+                        <label>访问密钥:</label>
+                        <input type="text" id="minio-access-key" value="admin">
+                    </div>
+                    <div class="form-group">
+                        <label>密钥:</label>
+                        <input type="password" id="minio-secret-key" value="adminpassword">
+                    </div>
+                    <div class="form-group">
+                        <label>存储桶名称:</label>
+                        <input type="text" id="minio-bucket" value="violations">
+                    </div>
+                </div>
+
+                <!-- 消息队列配置 -->
+                <div class="config-section">
+                    <h4>📨 RabbitMQ消息队列</h4>
+                    <div class="form-group">
+                        <label>RabbitMQ主机:</label>
+                        <input type="text" id="rabbitmq-host" value="localhost">
+                    </div>
+                    <div class="form-group">
+                        <label>端口:</label>
+                        <input type="number" id="rabbitmq-port" value="5672">
+                    </div>
+                    <div class="form-group">
+                        <label>用户名:</label>
+                        <input type="text" id="rabbitmq-username" value="admin">
+                    </div>
+                    <div class="form-group">
+                        <label>密码:</label>
+                        <input type="password" id="rabbitmq-password" value="adminpassword">
+                    </div>
+                </div>
+            </div>
+
+            <!-- 模型和检测配置 -->
+            <div class="config-section">
+                <h4>🤖 模型和检测参数</h4>
+                <div class="grid-3">
+                    <div class="form-group">
+                        <label>YOLO模型路径:</label>
+                        <input type="text" id="model-path" value="models/yolov8s.pt">
+                    </div>
+                    <div class="form-group">
+                        <label>检测置信度:</label>
+                        <input type="number" id="detection-confidence" value="0.5" min="0.1" max="1.0" step="0.1">
+                    </div>
+                    <div class="form-group">
+                        <label>输入图像尺寸:</label>
+                        <select id="yolo-imgsz">
+                            <option value="320">320 (最快)</option>
+                            <option value="480">480 (平衡)</option>
+                            <option value="640" selected>640 (推荐)</option>
+                            <option value="800">800 (高精度)</option>
+                        </select>
+                    </div>
+                </div>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="force-cpu" style="width: auto; margin-right: 8px;">
+                        强制使用CPU (禁用GPU)
+                    </label>
+                </div>
+            </div>
+
+            <!-- 违规规则配置 -->
+            <div class="config-section">
+                <h4>⚠️ 违规检测规则</h4>
+                <div id="violation-rules-list">
+                    <div class="rule-item" data-rule="warning_light">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-warning-light" checked style="width: auto;">
+                            <label for="rule-warning-light" style="margin: 0;">警示灯违规</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测警示灯开启状态
+                        </div>
+                    </div>
+                    <div class="rule-item" data-rule="multi_person">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-multi-person" style="width: auto;">
+                            <label for="rule-multi-person" style="margin: 0;">多人通行违规</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测门区域通过人数超过阈值
+                        </div>
+                    </div>
+                    <div class="rule-item" data-rule="person_in_area">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-person-area" style="width: auto;">
+                            <label for="rule-person-area" style="margin: 0;">区域入侵违规</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测人员进入指定区域
+                        </div>
+                    </div>
+                    <div class="rule-item" data-rule="squat">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-squat" style="width: auto;">
+                            <label for="rule-squat" style="margin: 0;">违规动作检测</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测蹲下等违规动作
+                        </div>
+                    </div>
+                </div>
+            </div>
+
+            <button onclick="goToStep(2)" class="btn-success">下一步: 配置通道</button>
+        </div>
+
+        <!-- 步骤2: 通道配置 -->
+        <div class="step" id="step2" style="display: none;">
+            <div class="step-title">步骤 2: 配置视频通道</div>
+            <div class="instruction">
+                💡 配置最多8个视频通道。只有启用的通道会在后台运行。未配置视频源的通道将被自动禁用。
+            </div>
+
+            <div id="channels-container">
+                <!-- 通道卡片将动态生成 -->
+            </div>
+
+            <button onclick="addChannel()" id="add-channel-btn">➕ 添加通道</button>
+
+            <div style="margin-top: 30px;">
+                <button onclick="goToStep(1)">返回上一步</button>
+                <button onclick="goToStep(3)" class="btn-success">下一步: 标注区域</button>
+            </div>
+        </div>
+
+        <!-- 步骤3: 区域标注 -->
+        <div class="step" id="step3" style="display: none;">
+            <div class="step-title">步骤 3: 标注检测区域</div>
+            <div class="instruction">
+                💡 为每个启用的通道标注YOLO检测区域。点击"加载视频帧"按钮后,在图像上拖拽鼠标框选区域。
+            </div>
+
+            <div class="tabs">
+                <div class="tab active" data-channel="0">通道 1</div>
+            </div>
+
+            <div id="annotation-workspace">
+                <div class="form-group">
+                    <label>选择要标注的通道:</label>
+                    <select id="channel-selector" onchange="switchChannel()">
+                        <!-- 动态填充 -->
+                    </select>
+                </div>
+
+                <div style="margin: 20px 0;">
+                    <button onclick="loadChannelFrame()" id="load-frame-btn">📹 加载视频帧</button>
+                    <button onclick="clearAnnotation()" style="background-color: #faad14;">🗑️ 清除标注</button>
+                    <button onclick="confirmAnnotation()" class="btn-success" id="confirm-annotation-btn" disabled>✅ 确认标注</button>
+                </div>
+
+                <div class="canvas-container" id="canvas-container" style="display: none;">
+                    <canvas id="annotation-canvas"></canvas>
+                </div>
+
+                <div class="annotation-list" id="current-channel-annotations">
+                    <!-- 当前通道的标注列表 -->
+                </div>
+            </div>
+
+            <div style="margin-top: 30px;">
+                <button onclick="goToStep(2)">返回上一步</button>
+                <button onclick="goToStep(4)" class="btn-success">下一步: 确认保存</button>
+            </div>
+        </div>
+
+        <!-- 步骤4: 确认保存 -->
+        <div class="step" id="step4" style="display: none;">
+            <div class="step-title">步骤 4: 确认配置并保存</div>
+            <div class="instruction">
+                💡 请仔细检查以下配置信息,确认无误后保存
+            </div>
+
+            <h3>📋 配置摘要</h3>
+
+            <h4>公共配置</h4>
+            <table class="summary-table" id="common-config-table">
+                <!-- 动态填充 -->
+            </table>
+
+            <h4>通道配置</h4>
+            <table class="summary-table" id="channels-config-table">
+                <thead>
+                    <tr>
+                        <th>通道ID</th>
+                        <th>名称</th>
+                        <th>视频源</th>
+                        <th>检测区域</th>
+                        <th>门数量</th>
+                        <th>状态</th>
+                    </tr>
+                </thead>
+                <tbody>
+                    <!-- 动态填充 -->
+                </tbody>
+            </table>
+
+            <div style="margin-top: 30px;">
+                <button onclick="goToStep(3)">返回修改</button>
+                <button onclick="saveConfiguration()" class="btn-success">💾 保存配置</button>
+            </div>
+        </div>
+
+        <!-- 完成提示 -->
+        <div class="step" id="step-complete" style="display: none;">
+            <div class="step-title">✅ 配置保存成功</div>
+            <div style="text-align: center; padding: 40px;">
+                <div style="font-size: 64px; margin-bottom: 20px;">🎉</div>
+                <p style="font-size: 18px;">多通道系统配置已成功保存!</p>
+                <p>配置文件: <strong>config_multi.json</strong></p>
+                <button onclick="goToMonitor()" class="btn-success" style="font-size: 16px; padding: 15px 30px;">
+                    进入监控页面
+                </button>
+            </div>
+        </div>
+    </div>
+
+    <script src="/static/js/init_multi.js"></script>
+</body>
+</html>

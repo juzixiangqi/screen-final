@@ -1,0 +1,90 @@
+{
+  "common": {
+    "model_path": "models/yolov8s.pt",
+    "force_cpu": false,
+    "detection_confidence": 0.5,
+    "detection_fps": -1,
+    "yolo_imgsz": 640,
+    "enable_performance_logging": false,
+    "tracking_max_age": 30,
+    "tracking_min_hits": 3,
+    "buffer_duration": 10,
+    "max_buffer_size_mb": 500,
+    "violation_video_path": "data/violations",
+    "violation_retention_days": 30,
+    "video_codec": "H264",
+    "video_quality": 23,
+    "multi_person_threshold": 1,
+    "warning_light_min_frames": 3,
+    "web_port": 8080,
+    "web_host": "127.0.0.1",
+    "enable_ai_analysis": true,
+    "ai_analysis_frames": 5,
+    "glm_api_key": "Bearer sk-tpdwhmxoufmnnjzgwtmnrrbbgxhqaksjrfovifyrrfrjkkpr",
+    "glm_model": "zai-org/GLM-4.6",
+    "glm_api_url": "https://api.siliconflow.cn/v1/chat/completions",
+    "glm_timeout": 120.0,
+    "glm_max_retries": 3,
+    "violation_rules": [
+      {
+        "rule_name": "person_in_area",
+        "enabled": true,
+        "parameters": {
+          "duration_seconds": 3
+        }
+      }
+    ],
+    "minio_endpoint": "localhost:9000",
+    "minio_access_key": "admin",
+    "minio_secret_key": "adminpassword",
+    "minio_bucket_name": "violations",
+    "minio_secure": false,
+    "rabbitmq_host": "localhost",
+    "rabbitmq_port": 5672,
+    "rabbitmq_username": "admin",
+    "rabbitmq_password": "adminpassword",
+    "rabbitmq_queue": "violations",
+    "rabbitmq_exchange": "",
+    "rabbitmq_virtual_host": "/",
+    "message_max_retries": 3,
+    "message_retry_delay": 2
+  },
+  "channels": [
+    {
+      "channel_id": "channel_1",
+      "channel_name": "通道1",
+      "video_source": {
+        "type": "file",
+        "path": "E:\\aiCode\\screenFinal\\data\\video\\333.mp4"
+      },
+      "detection_area": {
+        "x1": 91,
+        "y1": 257,
+        "x2": 660,
+        "y2": 1277
+      },
+      "doors": [],
+      "enabled": true,
+      "stream_active": true,
+      "violation_rules": []
+    },
+    {
+      "channel_id": "channel_2",
+      "channel_name": "通道2",
+      "video_source": {
+        "type": "file",
+        "path": "E:\\aiCode\\screenFinal\\data\\video\\444.mp4"
+      },
+      "detection_area": {
+        "x1": 83,
+        "y1": 265,
+        "x2": 659,
+        "y2": 1270
+      },
+      "doors": [],
+      "enabled": true,
+      "stream_active": true,
+      "violation_rules": []
+    }
+  ]
+}

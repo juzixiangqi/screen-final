@@ -208,7 +208,7 @@ class FileSource(VideoSource):
 
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
-        读取一帧视频,按照原始帧率控制播放速度
+        读取一帧视频,全速读取(不进行帧率控制)
         视频播放完毕后返回最后一帧
 
         Returns:
@@ -222,30 +222,16 @@ class FileSource(VideoSource):
             return True, self._last_frame, self.current_frame / self.fps if self.fps > 0 else 0.0
 
         try:
-            # 帧率控制: 根据视频原始FPS控制读取速度
-            if self.fps > 0:
-                current_time = time.time()
-                # 计算距离上次读取的时间间隔
-                elapsed = current_time - self._last_read_time
-                # 计算应该的帧间隔时间
-                frame_interval = 1.0 / self.fps
-
-                # 如果间隔时间不够,等待
-                if elapsed < frame_interval:
-                    sleep_time = frame_interval - elapsed
-                    time.sleep(sleep_time)
-
-                # 更新读取时间
-                self._last_read_time = time.time()
-
+            # 移除帧率控制,全速读取
+            # 检测引擎会在上层统一控制处理速度
             ret, frame = self.cap.read()
 
             if ret:
                 self.current_frame += 1
                 # 保存最后一帧
                 self._last_frame = frame.copy()
-                # 计算时间戳（基于帧号和FPS）
-                timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
+                # 使用系统时间戳
+                timestamp = time.time()
                 return True, frame, timestamp
             else:
                 # 视频播放完毕
@@ -253,7 +239,7 @@ class FileSource(VideoSource):
                 self._video_finished = True
                 # 返回最后一帧
                 if hasattr(self, '_last_frame'):
-                    timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
+                    timestamp = time.time()
                     return True, self._last_frame, timestamp
                 return False, None, 0.0
 

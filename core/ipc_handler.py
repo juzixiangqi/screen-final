@@ -1,0 +1,389 @@
+"""
+进程间通信处理器
+支持主进程和Worker进程之间的双向通信
+"""
+
+import multiprocessing
+import multiprocessing.shared_memory
+import logging
+import numpy as np
+import time
+from typing import Optional, Dict, Any
+from queue import Empty
+
+
+logger = logging.getLogger(__name__)
+
+
+class IPCMessage:
+    """IPC消息类型"""
+
+    # Worker → 主进程
+    STATUS_REPORT = "status_report"  # 状态报告
+    ERROR_REPORT = "error_report"  # 错误报告
+    HEARTBEAT = "heartbeat"  # 心跳
+
+    # 主进程 → Worker
+    STOP_COMMAND = "stop"  # 停止命令
+    RESTART_COMMAND = "restart"  # 重启命令
+    CONFIG_UPDATE = "config_update"  # 配置更新
+
+
+class IPCStatus:
+    """通道运行状态"""
+
+    def __init__(self, channel_id: str):
+        self.channel_id = channel_id
+        self.is_running = False
+        self.frame_count = 0
+        self.violation_count = 0
+        self.fps = 0.0
+        self.last_update = time.time()
+        self.error_count = 0
+        self.last_error: Optional[str] = None
+
+    def to_dict(self) -> dict:
+        """转换为字典"""
+        return {
+            'channel_id': self.channel_id,
+            'is_running': self.is_running,
+            'frame_count': self.frame_count,
+            'violation_count': self.violation_count,
+            'fps': self.fps,
+            'last_update': self.last_update,
+            'error_count': self.error_count,
+            'last_error': self.last_error
+        }
+
+    @classmethod
+    def from_dict(cls, data: dict) -> 'IPCStatus':
+        """从字典创建"""
+        status = cls(data['channel_id'])
+        status.is_running = data.get('is_running', False)
+        status.frame_count = data.get('frame_count', 0)
+        status.violation_count = data.get('violation_count', 0)
+        status.fps = data.get('fps', 0.0)
+        status.last_update = data.get('last_update', time.time())
+        status.error_count = data.get('error_count', 0)
+        status.last_error = data.get('last_error')
+        return status
+
+
+class IPCFrameBuffer:
+    """
+    IPC帧缓冲区 - 使用共享内存传输视频帧
+
+    优势:
+    - 零拷贝传输,避免序列化开销
+    - 高性能,适合高频传输的视频帧
+    - 共享内存由操作系统管理,自动释放
+
+    注意:
+    - 需要手动管理生命周期
+    - 跨平台兼容性(Linux/Windows/macOS)
+    """
+
+    def __init__(self, channel_id: str, shape: tuple, dtype: np.dtype = np.uint8):
+        """
+        初始化共享内存帧缓冲区
+
+        Args:
+            channel_id: 通道ID
+            shape: 帧形状 (height, width, channels)
+            dtype: 数据类型
+        """
+        self.channel_id = channel_id
+        self.shape = shape
+        self.dtype = dtype
+        self.nbytes = np.prod(shape) * np.dtype(dtype).itemsize
+
+        # 创建共享内存
+        self.shm_name = f"frame_buffer_{channel_id}"
+        try:
+            self._shm = multiprocessing.shared_memory.SharedMemory(
+                name=self.shm_name,
+                create=True,
+                size=self.nbytes
+            )
+            self._owned = True
+            logger.debug(f"创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes")
+        except FileExistsError:
+            # 共享内存已存在,连接到它
+            self._shm = multiprocessing.shared_memory.SharedMemory(name=self.shm_name)
+            self._owned = False
+            logger.debug(f"连接到已有共享内存: {self.shm_name}")
+
+        # 创建numpy数组视图
+        self._array = np.ndarray(shape, dtype=dtype, buffer=self._shm.buf)
+
+    def put_frame(self, frame: np.ndarray):
+        """
+        放入帧到共享内存
+
+        Args:
+            frame: OpenCV帧(BGR格式)
+        """
+        if frame.shape != self.shape:
+            raise ValueError(f"帧形状不匹配: 期望{self.shape}, 实际{frame.shape}")
+
+        # 零拷贝: 直接写入共享内存
+        np.copyto(self._array, frame)
+
+    def get_frame(self) -> np.ndarray:
+        """
+        从共享内存获取帧
+
+        Returns:
+            OpenCV帧(BGR格式)
+        """
+        # 零拷贝: 直接读取共享内存
+        return self._array.copy()  # copy避免被覆盖
+
+    def close(self):
+        """关闭共享内存"""
+        if hasattr(self, '_shm'):
+            self._shm.close()
+
+    def unlink(self):
+        """释放共享内存"""
+        if hasattr(self, '_owned') and self._owned and hasattr(self, '_shm'):
+            self._shm.unlink()
+            logger.debug(f"释放共享内存: {self.shm_name}")
+
+    def __del__(self):
+        """析构: 自动清理"""
+        self.unlink()
+
+
+class IPCHandler:
+    """
+    进程间通信处理器
+
+    功能:
+    - 管理Worker和主进程之间的消息队列
+    - 管理共享内存帧缓冲区
+    - 提供状态报告和控制命令接口
+    """
+
+    def __init__(self, channel_id: str, frame_shape: tuple = (480, 640, 3)):
+        """
+        初始化IPC处理器
+
+        Args:
+            channel_id: 通道ID
+            frame_shape: 视频帧形状
+        """
+        self.channel_id = channel_id
+        self.frame_shape = frame_shape
+
+        # 创建消息队列
+        self.status_queue = multiprocessing.Queue(maxsize=100)  # Worker → 主进程
+        self.control_queue = multiprocessing.Queue(maxsize=10)  # 主进程 → Worker
+
+        # 创建共享内存帧缓冲区(延迟创建,首次使用时)
+        self.frame_buffer: Optional[IPCFrameBuffer] = None
+
+    def get_frame_buffer(self) -> IPCFrameBuffer:
+        """获取或创建帧缓冲区"""
+        if self.frame_buffer is None:
+            self.frame_buffer = IPCFrameBuffer(
+                self.channel_id,
+                self.frame_shape,
+                dtype=np.uint8
+            )
+        return self.frame_buffer
+
+    # === Worker进程调用 ===
+
+    def report_status(self, status: IPCStatus):
+        """
+        Worker报告状态到主进程
+
+        Args:
+            status: 通道状态对象
+        """
+        try:
+            self.status_queue.put({
+                'type': IPCMessage.STATUS_REPORT,
+                'channel_id': self.channel_id,
+                'data': status.to_dict(),
+                'timestamp': time.time()
+            }, block=False)
+        except Exception as e:
+            logger.warning(f"状态报告失败: {e}")
+
+    def report_error(self, error_message: str, traceback_str: str = ""):
+        """
+        Worker报告错误到主进程
+
+        Args:
+            error_message: 错误消息
+            traceback_str: 错误堆栈
+        """
+        try:
+            self.status_queue.put({
+                'type': IPCMessage.ERROR_REPORT,
+                'channel_id': self.channel_id,
+                'data': {
+                    'error': error_message,
+                    'traceback': traceback_str
+                },
+                'timestamp': time.time()
+            }, block=False)
+        except Exception as e:
+            logger.error(f"错误报告失败: {e}")
+
+    def send_heartbeat(self):
+        """Worker发送心跳"""
+        try:
+            self.status_queue.put({
+                'type': IPCMessage.HEARTBEAT,
+                'channel_id': self.channel_id,
+                'timestamp': time.time()
+            }, block=False)
+        except Exception as e:
+            logger.debug(f"心跳发送失败: {e}")
+
+    def receive_control(self, timeout: float = 0.1) -> Optional[Dict[str, Any]]:
+        """
+        Worker接收控制命令(阻塞,带超时)
+
+        Args:
+            timeout: 超时时间(秒)
+
+        Returns:
+            控制命令字典,或None(超时)
+        """
+        try:
+            return self.control_queue.get(timeout=timeout)
+        except Empty:
+            return None
+
+    # === 主进程调用 ===
+
+    def get_status_report(self, timeout: float = 0.1) -> Optional[Dict[str, Any]]:
+        """
+        主进程获取状态报告(阻塞,带超时)
+
+        Args:
+            timeout: 超时时间(秒)
+
+        Returns:
+            状态报告字典,或None(超时)
+        """
+        try:
+            return self.status_queue.get(timeout=timeout)
+        except Empty:
+            return None
+
+    def send_stop_command(self):
+        """主进程发送停止命令"""
+        try:
+            self.control_queue.put({
+                'type': IPCMessage.STOP_COMMAND,
+                'channel_id': self.channel_id,
+                'timestamp': time.time()
+            }, block=False)
+        except Exception as e:
+            logger.error(f"发送停止命令失败: {e}")
+
+    def send_restart_command(self):
+        """主进程发送重启命令"""
+        try:
+            self.control_queue.put({
+                'type': IPCMessage.RESTART_COMMAND,
+                'channel_id': self.channel_id,
+                'timestamp': time.time()
+            }, block=False)
+        except Exception as e:
+            logger.error(f"发送重启命令失败: {e}")
+
+    def cleanup(self):
+        """清理IPC资源"""
+        if self.frame_buffer:
+            self.frame_buffer.close()
+            self.frame_buffer.unlink()
+            self.frame_buffer = None
+
+        # 清空队列
+        while not self.status_queue.empty():
+            try:
+                self.status_queue.get_nowait()
+            except Empty:
+                break
+
+        while not self.control_queue.empty():
+            try:
+                self.control_queue.get_nowait()
+            except Empty:
+                break
+
+
+# 测试代码
+if __name__ == "__main__":
+    import logging
+
+    logging.basicConfig(
+        level=logging.INFO,
+        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+    )
+
+    # 测试共享内存帧缓冲区
+    print("\n=== 测试IPCFrameBuffer ===")
+    frame_buffer = IPCFrameBuffer("test_channel", shape=(480, 640, 3))
+
+    # 创建测试帧
+    test_frame = np.random.randint(0, 255, (480, 640, 3), dtype=np.uint8)
+    print(f"创建测试帧, 形状: {test_frame.shape}")
+
+    # 写入共享内存
+    frame_buffer.put_frame(test_frame)
+    print("✅ 帧已写入共享内存")
+
+    # 读取共享内存
+    retrieved_frame = frame_buffer.get_frame()
+    print(f"✅ 帧已读取, 形状: {retrieved_frame.shape}")
+
+    # 验证内容一致
+    if np.array_equal(test_frame, retrieved_frame):
+        print("✅ 帧内容一致")
+    else:
+        print("❌ 帧内容不一致")
+
+    # 清理
+    frame_buffer.close()
+    frame_buffer.unlink()
+    print("✅ 共享内存已释放")
+
+    # 测试IPC消息队列
+    print("\n=== 测试IPCHandler ===")
+    ipc = IPCHandler("test_channel")
+
+    # 测试状态报告
+    status = IPCStatus("test_channel")
+    status.is_running = True
+    status.fps = 30.0
+    status.frame_count = 100
+
+    ipc.report_status(status)
+    print("✅ 状态报告已发送")
+
+    # 接收状态报告
+    report = ipc.get_status_report(timeout=1.0)
+    if report:
+        print(f"✅ 收到状态报告: {report['type']}")
+        print(f"   channel_id: {report['channel_id']}")
+        print(f"   fps: {report['data']['fps']}")
+        print(f"   frame_count: {report['data']['frame_count']}")
+
+    # 测试控制命令
+    ipc.send_stop_command()
+    print("✅ 停止命令已发送")
+
+    command = ipc.receive_control(timeout=1.0)
+    if command:
+        print(f"✅ 收到控制命令: {command['type']}")
+
+    # 清理
+    ipc.cleanup()
+    print("✅ IPC资源已清理")

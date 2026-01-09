@@ -353,6 +353,40 @@ async def channel_video_feed(channel_id: str):
     )
 
 
+@app.post('/api/channel/{channel_id}/activate')
+async def activate_channel_stream(channel_id: str):
+    """激活通道视频流(启用检测框绘制)"""
+    try:
+        if not multi_channel_engine:
+            return JSONResponse({'success': False, 'message': '监控引擎未初始化'}, status_code=400)
+
+        success = multi_channel_engine.activate_channel_stream(channel_id)
+        if success:
+            return {'success': True, 'message': f'通道 {channel_id} 视频流已激活'}
+        else:
+            return JSONResponse({'success': False, 'message': f'通道 {channel_id} 不存在'}, status_code=404)
+    except Exception as e:
+        logger.error(f"激活通道视频流失败: {e}")
+        return JSONResponse({'success': False, 'message': str(e)}, status_code=500)
+
+
+@app.post('/api/channel/{channel_id}/deactivate')
+async def deactivate_channel_stream(channel_id: str):
+    """停用通道视频流(禁用检测框绘制以节省性能)"""
+    try:
+        if not multi_channel_engine:
+            return JSONResponse({'success': False, 'message': '监控引擎未初始化'}, status_code=400)
+
+        success = multi_channel_engine.deactivate_channel_stream(channel_id)
+        if success:
+            return {'success': True, 'message': f'通道 {channel_id} 视频流已停用'}
+        else:
+            return JSONResponse({'success': False, 'message': f'通道 {channel_id} 不存在'}, status_code=404)
+    except Exception as e:
+        logger.error(f"停用通道视频流失败: {e}")
+        return JSONResponse({'success': False, 'message': str(e)}, status_code=500)
+
+
 # === 违规记录相关API ===
 
 @app.get('/api/violations/list')

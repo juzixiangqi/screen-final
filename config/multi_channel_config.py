@@ -1,0 +1,202 @@
+"""
+多通道配置系统
+支持公共配置 + 通道独立配置的结构
+"""
+
+from pydantic import BaseModel, Field, field_validator
+from typing import Dict, List, Optional, Any
+
+
+class DetectionArea(BaseModel):
+    """检测区域配置"""
+    x1: int = Field(..., description="左上角X坐标")
+    y1: int = Field(..., description="左上角Y坐标")
+    x2: int = Field(..., description="右下角X坐标")
+    y2: int = Field(..., description="右下角Y坐标")
+
+    @field_validator('x1', 'y1', 'x2', 'y2')
+    @classmethod
+    def validate_coordinates(cls, v: int) -> int:
+        if v < 0:
+            raise ValueError('坐标不能为负数')
+        return v
+
+    @field_validator('x2', 'y2')
+    @classmethod
+    def validate_coordinate_range(cls, v: int, info) -> int:
+        # 获取对应的起始坐标值
+        if info.field_name == 'x2':
+            start_coord = 'x1'
+        else:
+            start_coord = 'y1'
+        # Pydantic v2 不支持这种方式,改用model_validator
+        return v
+
+    @field_validator('x2', 'y2')
+    @classmethod
+    def validate_end_coordinates(cls, v: int, info) -> int:
+        return v
+
+    def model_post_init(self, __context: Any) -> None:
+        """验证坐标范围的合理性"""
+        if self.x2 <= self.x1:
+            raise ValueError(f'x2({self.x2})必须大于x1({self.x1})')
+        if self.y2 <= self.y1:
+            raise ValueError(f'y2({self.y2})必须大于y1({self.y1})')
+
+
+class DoorConfig(BaseModel):
+    """门区域配置"""
+    door_id: str = Field(..., description="门编号")
+    door_name: str = Field(default="", description="门名称")
+    door_area: DetectionArea = Field(..., description="门区域坐标")
+    warning_light_area: DetectionArea = Field(..., description="警示灯区域坐标")
+
+
+class VideoSourceConfig(BaseModel):
+    """视频源配置"""
+    type: str = Field(..., description="视频源类型: camera或file")
+    path: str = Field(..., description="视频源路径或URL")
+
+    @field_validator('type')
+    @classmethod
+    def validate_type(cls, v: str) -> str:
+        if v not in ['camera', 'file']:
+            raise ValueError('视频源类型必须是camera或file')
+        return v
+
+
+class ViolationRuleConfig(BaseModel):
+    """违规规则配置"""
+    rule_name: str = Field(..., description="规则名称")
+    enabled: bool = Field(default=True, description="是否启用")
+    parameters: Dict[str, Any] = Field(default_factory=dict, description="规则参数")
+
+
+class ChannelConfig(BaseModel):
+    """单通道配置 - 仅包含通道特定的参数"""
+    channel_id: str = Field(..., description="通道ID (例如: channel_1)")
+    channel_name: str = Field(default="", description="通道名称")
+    video_source: VideoSourceConfig = Field(..., description="视频源配置")
+    detection_area: DetectionArea = Field(..., description="YOLO检测区域")
+    doors: List[DoorConfig] = Field(default_factory=list, description="门区域列表")
+    enabled: bool = Field(default=True, description="是否启用该通道")
+    violation_rules: List[ViolationRuleConfig] = Field(default_factory=list, description="通道专属违规规则(为空则使用common规则)")
+
+    # 如果通道禁用或视频源不可用,这些字段可以为None
+    stream_active: bool = Field(default=False, description="视频流是否激活(用于Web按需推流)")
+
+
+class CommonConfig(BaseModel):
+    """公共配置 - 所有通道共享的参数"""
+
+    # 模型配置
+    model_path: str = Field(default="models/yolo_model.pt", description="YOLO模型路径")
+
+    # 设备配置
+    force_cpu: bool = Field(default=False, description="强制使用CPU计算(禁用GPU)")
+
+    # 检测参数
+    detection_confidence: float = Field(default=0.5, description="YOLO检测置信度阈值")
+    detection_fps: int = Field(default=-1, description="检测帧率(-1全速,0不限制,>0指定fps)")
+
+    # CPU优化参数
+    yolo_imgsz: int = Field(default=640, description="YOLO输入图像尺寸")
+    enable_performance_logging: bool = Field(default=False, description="启用性能日志")
+
+    # 跟踪参数
+    tracking_max_age: int = Field(default=30, description="跟踪对象最大丢失帧数")
+    tracking_min_hits: int = Field(default=3, description="最小连续检测次数")
+
+    # 缓冲参数
+    buffer_duration: int = Field(default=10, description="缓冲时长(秒)")
+    max_buffer_size_mb: int = Field(default=500, description="缓冲区最大内存(MB)")
+
+    # 存储参数
+    violation_video_path: str = Field(default="data/violations", description="违规视频存储路径")
+    violation_retention_days: int = Field(default=30, description="违规视频保留天数")
+    video_codec: str = Field(default="H264", description="视频编码格式")
+    video_quality: int = Field(default=23, description="视频质量CRF值")
+
+    # 规则参数
+    multi_person_threshold: int = Field(default=1, description="多人通行阈值")
+    warning_light_min_frames: int = Field(default=3, description="警示灯连续检测帧数")
+
+    # Web参数
+    web_port: int = Field(default=8080, description="Web服务端口")
+    web_host: str = Field(default="127.0.0.1", description="Web服务主机地址")
+
+    # AI分析参数
+    enable_ai_analysis: bool = Field(default=True, description="启用违规视频AI二次分析")
+    ai_analysis_frames: int = Field(default=5, description="AI分析提取帧数")
+
+    # GLM-4 API配置
+    glm_api_key: str = Field(default="", description="GLM-4 API密钥")
+    glm_model: str = Field(default="glm-4v-plus", description="GLM-4模型名称(glm-4v-plus或glm-4v)")
+    glm_api_url: str = Field(default="https://open.bigmodel.cn/api/paas/v4/chat/completions", description="GLM-4 API地址")
+    glm_timeout: float = Field(default=120.0, description="GLM-4 API超时时间(秒)")
+    glm_max_retries: int = Field(default=3, description="GLM-4 API最大重试次数")
+
+    # 违规规则配置 - 所有通道共享
+    violation_rules: List[ViolationRuleConfig] = Field(
+        default_factory=lambda: [
+            ViolationRuleConfig(
+                rule_name="multi_person",
+                enabled=True,
+                parameters={"threshold": 1}
+            ),
+            ViolationRuleConfig(
+                rule_name="warning_light",
+                enabled=True,
+                parameters={"min_frames": 3}
+            )
+        ],
+        description="违规规则配置列表"
+    )
+
+    # MinIO配置
+    minio_endpoint: str = Field(default="localhost:9000", description="MinIO服务地址")
+    minio_access_key: str = Field(default="admin", description="MinIO访问密钥")
+    minio_secret_key: str = Field(default="adminpassword", description="MinIO密钥")
+    minio_bucket_name: str = Field(default="violations", description="MinIO存储桶名称")
+    minio_secure: bool = Field(default=False, description="是否使用HTTPS")
+
+    # RabbitMQ配置
+    rabbitmq_host: str = Field(default="localhost", description="RabbitMQ主机")
+    rabbitmq_port: int = Field(default=5672, description="RabbitMQ端口")
+    rabbitmq_username: str = Field(default="admin", description="RabbitMQ用户名")
+    rabbitmq_password: str = Field(default="adminpassword", description="RabbitMQ密码")
+    rabbitmq_queue: str = Field(default="violations", description="RabbitMQ队列名称")
+    rabbitmq_exchange: str = Field(default="", description="RabbitMQ交换器(默认为空)")
+    rabbitmq_virtual_host: str = Field(default="/", description="RabbitMQ虚拟主机")
+
+    # 消息重试配置
+    message_max_retries: int = Field(default=3, description="消息发送最大重试次数")
+    message_retry_delay: int = Field(default=2, description="消息重试延迟(秒)")
+
+
+class MultiChannelSystemConfig(BaseModel):
+    """多通道系统配置 - 公共配置 + 通道配置列表"""
+
+    common: CommonConfig = Field(default_factory=CommonConfig, description="公共配置")
+    channels: List[ChannelConfig] = Field(default_factory=list, description="通道配置列表")
+
+    # 兼容性: 从旧配置迁移时使用
+    class Config:
+        # 允许从旧格式配置转换
+        extra = "allow"
+
+    def get_enabled_channels(self) -> List[ChannelConfig]:
+        """获取所有启用的通道"""
+        return [ch for ch in self.channels if ch.enabled]
+
+    def get_channel(self, channel_id: str) -> Optional[ChannelConfig]:
+        """根据ID获取通道配置"""
+        for ch in self.channels:
+            if ch.channel_id == channel_id:
+                return ch
+        return None
+
+    def get_active_channels(self) -> List[ChannelConfig]:
+        """获取所有激活流传输的通道(Web按需推流用)"""
+        return [ch for ch in self.channels if ch.stream_active]

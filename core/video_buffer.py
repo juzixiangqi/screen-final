@@ -18,61 +18,90 @@ logger = logging.getLogger(__name__)
 
 
 class VideoBuffer:
-    """视频循环缓冲区"""
-    
-    def __init__(self, buffer_duration: int, fps: float, max_buffer_size_mb: int = 500):
+    """视频循环缓冲区 - 优化版,支持批处理减少锁竞争"""
+
+    def __init__(self, buffer_duration: int, fps: float, max_buffer_size_mb: int = 500,
+                 batch_size: int = 10):
         """
         初始化视频缓冲区
-        
+
         Args:
             buffer_duration: 缓冲时长（秒）
             fps: 视频帧率
             max_buffer_size_mb: 最大缓冲区大小（MB）
+            batch_size: 批处理大小,减少锁竞争(默认10帧)
         """
         self.buffer_duration = buffer_duration
         self.fps = fps
         self.max_buffer_size_mb = max_buffer_size_mb
-        
+
         # 计算缓冲区容量（帧数）
         self.max_frames = int(buffer_duration * fps)
-        
+
         # 使用双端队列实现循环缓冲
         self.buffer: deque = deque(maxlen=self.max_frames)
-        
+
         # 缓冲区锁
         self.lock = threading.Lock()
-        
-        logger.info(f"初始化视频缓冲区: {buffer_duration}秒, {self.max_frames}帧")
-    
+
+        # 批处理优化: 缓存待添加的帧
+        self._pending_frames = []
+        self._batch_size = batch_size
+
+        logger.info(f"初始化视频缓冲区: {buffer_duration}秒, {self.max_frames}帧, 批处理大小={batch_size}")
+
     def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
         """
-        添加帧到缓冲区
+        添加帧到缓冲区 (批处理优化,减少锁竞争)
 
         Args:
             frame: 视频帧
             timestamp: 时间戳
         """
-        # 优化: 不进行深拷贝,使用引用
-        # deque会自动管理内存,frame在外部会被修改,所以需要拷贝
-        # 但我们可以使用更轻量的方式:只在真正需要时才拷贝
+        # 添加到待处理队列(无锁操作)
+        self._pending_frames.append((frame.copy(), timestamp))
+
+        # 达到批处理大小时,批量刷新到主缓冲区
+        if len(self._pending_frames) >= self._batch_size:
+            self._flush_pending_frames()
+
+    def _flush_pending_frames(self) -> None:
+        """
+        将待处理的帧批量刷新到主缓冲区 (只获取一次锁)
+        """
+        if not self._pending_frames:
+            return
+
         with self.lock:
-            # 使用copy()确保数据独立性,但这是必要的
-            # 真正的优化应该减少add_frame调用频率
-            self.buffer.append((frame.copy(), timestamp))
+            # 批量添加,只需一次锁操作
+            self.buffer.extend(self._pending_frames)
+
+        # 清空待处理队列
+        self._pending_frames.clear()
+
+    def force_flush(self) -> None:
+        """
+        强制刷新所有待处理的帧到缓冲区
+        用于违规事件触发时,确保所有帧都已保存
+        """
+        self._flush_pending_frames()
     
     def get_buffer_frames(self) -> list:
         """
-        获取缓冲区中的所有帧
+        获取缓冲区中的所有帧 (自动刷新待处理帧)
 
         Returns:
             帧列表，每个元素为(frame, timestamp)
         """
+        # 先刷新待处理的帧,确保获取到最新数据
+        self._flush_pending_frames()
+
         with self.lock:
             return list(self.buffer)
 
     def get_frames_around_timestamp(self, target_timestamp: float, pre_seconds: float, post_seconds: float) -> list:
         """
-        获取指定时间戳周围的视频帧
+        获取指定时间戳周围的视频帧 (自动刷新待处理帧)
 
         Args:
             target_timestamp: 目标时间戳
@@ -82,6 +111,9 @@ class VideoBuffer:
         Returns:
             帧列表，每个元素为(frame, timestamp)
         """
+        # 先刷新待处理的帧,确保获取到最新数据
+        self._flush_pending_frames()
+
         with self.lock:
             if not self.buffer:
                 return []
@@ -100,16 +132,21 @@ class VideoBuffer:
     
     def clear(self) -> None:
         """清空缓冲区"""
+        self._flush_pending_frames()  # 先刷新待处理帧
         with self.lock:
             self.buffer.clear()
-    
+            self._pending_frames.clear()
+
     def get_buffer_size(self) -> Tuple[int, float]:
         """
-        获取缓冲区大小
-        
+        获取缓冲区大小 (包括待处理的帧)
+
         Returns:
             (帧数, 内存占用MB)
         """
+        # 先刷新待处理的帧
+        self._flush_pending_frames()
+
         with self.lock:
             frame_count = len(self.buffer)
             if frame_count > 0:
@@ -119,6 +156,35 @@ class VideoBuffer:
                 total_size_mb = frame_size_mb * frame_count
                 return frame_count, total_size_mb
             return 0, 0.0
+
+    def get_buffer_status(self) -> dict:
+        """
+        获取缓冲区详细状态 (用于监控)
+
+        Returns:
+            状态字典,包含帧数、内存占用、待处理帧数等
+        """
+        # 先刷新待处理的帧
+        self._flush_pending_frames()
+
+        with self.lock:
+            frame_count = len(self.buffer)
+            pending_count = len(self._pending_frames)
+
+            if frame_count > 0:
+                first_frame = self.buffer[0][0]
+                frame_size_mb = first_frame.nbytes / (1024 * 1024)
+                total_size_mb = frame_size_mb * frame_count
+            else:
+                total_size_mb = 0.0
+
+            return {
+                'frame_count': frame_count,
+                'pending_frames': pending_count,
+                'total_size_mb': total_size_mb,
+                'max_frames': self.max_frames,
+                'usage_percent': (frame_count / self.max_frames * 100) if self.max_frames > 0 else 0
+            }
 
 
 class VideoSaver:
