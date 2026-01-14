@@ -10,6 +10,7 @@ from rules.multi_person_rule import MultiPersonRule
 from rules.warning_light_rule import WarningLightRule
 from rules.person_in_area_rule import PersonInAreaRule
 from rules.squat_rule import SquatRule
+from rules.reverse_entry_rule import ReverseEntryRule
 from core.detector import DetectionResult
 from core.tracker import ObjectTracker
 
@@ -64,6 +65,11 @@ class ViolationDetector:
 
             elif rule_name == 'person_in_area':
                 rule = PersonInAreaRule(enabled=enabled, parameters=parameters)
+                self.rules.append(rule)
+                logger.info(f"加载规则: {rule.get_rule_description()}")
+
+            elif rule_name == 'reverse_entry':
+                rule = ReverseEntryRule(enabled=enabled, parameters=parameters)
                 self.rules.append(rule)
                 logger.info(f"加载规则: {rule.get_rule_description()}")
 

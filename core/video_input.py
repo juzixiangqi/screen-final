@@ -210,7 +210,7 @@ class FileSource(VideoSource):
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
         读取一帧视频,返回基于帧号计算的视频时间戳
-        视频播放完毕后返回最后一帧
+        视频播放完毕后返回False，不再返回最后一帧
 
         Returns:
             (是否成功, 帧数据, 视频时间戳)
@@ -219,11 +219,9 @@ class FileSource(VideoSource):
         if not self.is_opened or self.cap is None:
             return False, None, 0.0
 
-        # 如果视频已经播放完毕，返回最后一帧
+        # 如果视频已经播放完毕，返回False通知调用方视频已结束
         if self._video_finished:
-            # 使用视频时间戳（基于帧号和fps计算）
-            video_timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
-            return True, self._last_frame, video_timestamp
+            return False, None, 0.0
 
         try:
             ret, frame = self.cap.read()
@@ -240,15 +238,21 @@ class FileSource(VideoSource):
                 # 视频播放完毕
                 logger.info(f"视频文件已播放完毕，共播放{self.current_frame}帧")
                 self._video_finished = True
-                # 返回最后一帧
-                if hasattr(self, '_last_frame'):
-                    video_timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
-                    return True, self._last_frame, video_timestamp
+                # 返回False通知调用方视频已结束，而不是返回最后一帧
                 return False, None, 0.0
 
         except Exception as e:
             logger.error(f"读取帧失败: {e}", exc_info=True)
             return False, None, 0.0
+    
+    def is_finished(self) -> bool:
+        """
+        检查视频是否已播放完毕
+        
+        Returns:
+            是否已结束
+        """
+        return self._video_finished
     
     def get_video_timestamp(self) -> float:
         """
@@ -365,3 +369,19 @@ class VideoInput:
         if self.video_source is None:
             return 0, 0
         return self.video_source.frame_width, self.video_source.frame_height
+
+    def is_video_finished(self) -> bool:
+        """
+        检查视频是否已播放完毕（仅对本地文件有效）
+        
+        Returns:
+            是否已结束。摄像头始终返回False
+        """
+        if self.video_source is None:
+            return False
+        
+        # 仅FileSource有is_finished方法
+        if hasattr(self.video_source, 'is_finished'):
+            return self.video_source.is_finished()
+        
+        return False

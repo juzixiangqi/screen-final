@@ -14,6 +14,7 @@
   - 违规动作检测：识别特定违规动作（如squat）
   - 警示灯违规：检测警示灯开启状态
   - 多人通行违规：监控门区域通过人数超过阈值
+  - 逆向闯入违规：检测人员通过与门状态相反的方向进出
 
 - **智能违规状态管理**
   - 持续时间延长机制：检测到违规自动延长状态持续时间，避免重复触发
@@ -77,6 +78,7 @@ models/
 - 1: door_open（门开启状态）
 - 2: warning_light（警示灯）
 - 3: squat（违规动作）
+- 4: door_out（门出口标识，用于逆向闯入检测）
 
 ## 快速开始
 
@@ -128,7 +130,8 @@ Web界面将在 http://localhost:8080 启动。
       ],
       "violation_rules": [
         {"rule_name": "person_in_area", "enabled": true},
-        {"rule_name": "multi_person", "enabled": true}
+        {"rule_name": "multi_person", "enabled": true},
+        {"rule_name": "reverse_entry", "enabled": true}
       ]
     }
   ],
@@ -144,6 +147,83 @@ Web界面将在 http://localhost:8080 启动。
 ```
 
 详细配置说明请参考 [CLAUDE.md](CLAUDE.md)。
+
+### MinIO存储配置
+
+违规视频会上传到MinIO对象存储。配置位置：`config_multi.json` 的 `common` 节点
+
+| 配置项 | 说明 | 默认值 | 环境变量 |
+|---------|------|--------|----------|
+| `minio_endpoint` | MinIO服务地址（IP:端口） | `localhost:9000` | - |
+| `minio_access_key` | 访问密钥 | - | `SCREEN_MINIO_ACCESS_KEY` |
+| `minio_secret_key` | 秘密密钥 | - | `SCREEN_MINIO_SECRET_KEY` |
+| `minio_bucket_name` | 存储桶名称 | `violations` | - |
+| `minio_secure` | 是否使用HTTPS | `false` | - |
+
+**修改示例**：
+```json
+{
+  "common": {
+    "minio_endpoint": "192.168.1.100:9000",
+    "minio_bucket_name": "my-violations",
+    "minio_secure": false
+  }
+}
+```
+
+> 注意：敏感信息（access_key, secret_key）建议通过环境变量或`.env`文件配置
+
+### RabbitMQ消息队列配置
+
+违规事件会发送到RabbitMQ。配置位置：`config_multi.json` 的 `common` 节点
+
+| 配置项 | 说明 | 默认值 | 环境变量 |
+|---------|------|--------|----------|
+| `rabbitmq_host` | RabbitMQ主机IP | `localhost` | - |
+| `rabbitmq_port` | RabbitMQ端口 | `5672` | - |
+| `rabbitmq_username` | 用户名 | - | `SCREEN_RABBITMQ_USERNAME` |
+| `rabbitmq_password` | 密码 | - | `SCREEN_RABBITMQ_PASSWORD` |
+| `rabbitmq_queue` | 队列名称 | `violations` | - |
+| `rabbitmq_exchange` | 交换器名称 | `""`（默认交换器） | - |
+| `rabbitmq_virtual_host` | 虚拟主机 | `/` | - |
+
+**修改示例**：
+```json
+{
+  "common": {
+    "rabbitmq_host": "192.168.1.100",
+    "rabbitmq_port": 5672,
+    "rabbitmq_queue": "security-violations",
+    "rabbitmq_exchange": "violation-exchange",
+    "rabbitmq_virtual_host": "/"
+  }
+}
+```
+
+> 注意：
+> - `rabbitmq_exchange`为空字符串时使用RabbitMQ默认交换器，消息直接发送到队列
+> - 如需使用自定义交换器，请先在RabbitMQ管理界面创建交换器并绑定队列
+
+### 环境变量配置
+
+敏感信息通过环境变量注入，可创建`.env`文件：
+
+```bash
+# .env 文件示例
+
+# GLM-4 API配置
+SCREEN_GLM_API_KEY=Bearer your-api-key
+
+# MinIO配置
+SCREEN_MINIO_ACCESS_KEY=admin
+SCREEN_MINIO_SECRET_KEY=your-password
+
+# RabbitMQ配置
+SCREEN_RABBITMQ_USERNAME=admin
+SCREEN_RABBITMQ_PASSWORD=your-password
+```
+
+> `.env`文件已加入`.gitignore`，不会提交到版本库
 
 ## Web界面
 
@@ -203,7 +283,8 @@ screenFinal/
 │   ├── multi_person_rule.py     # 多人通行规则
 │   ├── person_in_area_rule.py   # 区域有人规则
 │   ├── squat_rule.py            # 违规动作规则
-│   └── warning_light_rule.py    # 警示灯规则
+│   ├── warning_light_rule.py    # 警示灯规则
+│   └── reverse_entry_rule.py    # 逆向闯入规则
 ├── web/                         # Web界面模块
 │   ├── static/                  # 静态资源
 │   ├── templates/               # HTML模板
@@ -281,6 +362,7 @@ rtsp://username:password@ip:port/path
 - 1: door_open
 - 2: warning_light
 - 3: squat
+- 4: door_out
 
 ### 违规视频未保存
 

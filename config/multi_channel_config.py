@@ -1,9 +1,9 @@
-"""
-多通道配置系统
+"""多通道配置系统
 支持公共配置 + 通道独立配置的结构
+敏感配置优先从环境变量读取
 """
 
-from pydantic import BaseModel, Field, field_validator
+from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Dict, List, Optional, Any
 
 
@@ -17,32 +17,19 @@ class DetectionArea(BaseModel):
     @field_validator('x1', 'y1', 'x2', 'y2')
     @classmethod
     def validate_coordinates(cls, v: int) -> int:
+        """验证坐标非负"""
         if v < 0:
             raise ValueError('坐标不能为负数')
         return v
 
-    @field_validator('x2', 'y2')
-    @classmethod
-    def validate_coordinate_range(cls, v: int, info) -> int:
-        # 获取对应的起始坐标值
-        if info.field_name == 'x2':
-            start_coord = 'x1'
-        else:
-            start_coord = 'y1'
-        # Pydantic v2 不支持这种方式,改用model_validator
-        return v
-
-    @field_validator('x2', 'y2')
-    @classmethod
-    def validate_end_coordinates(cls, v: int, info) -> int:
-        return v
-
-    def model_post_init(self, __context: Any) -> None:
-        """验证坐标范围的合理性"""
+    @model_validator(mode='after')
+    def validate_area(self) -> 'DetectionArea':
+        """验证区域坐标的合理性"""
         if self.x2 <= self.x1:
             raise ValueError(f'x2({self.x2})必须大于x1({self.x1})')
         if self.y2 <= self.y1:
             raise ValueError(f'y2({self.y2})必须大于y1({self.y1})')
+        return self
 
 
 class DoorConfig(BaseModel):
@@ -130,8 +117,8 @@ class CommonConfig(BaseModel):
     enable_ai_analysis: bool = Field(default=True, description="启用违规视频AI二次分析")
     ai_analysis_frames: int = Field(default=5, description="AI分析提取帧数")
 
-    # GLM-4 API配置
-    glm_api_key: str = Field(default="", description="GLM-4 API密钥")
+    # GLM-4 API配置 (敏感信息优先从环境变量读取)
+    glm_api_key: str = Field(default="", description="GLM-4 API密钥(从环境变量SCREEN_GLM_API_KEY读取)")
     glm_model: str = Field(default="glm-4v-plus", description="GLM-4模型名称(glm-4v-plus或glm-4v)")
     glm_api_url: str = Field(default="https://open.bigmodel.cn/api/paas/v4/chat/completions", description="GLM-4 API地址")
     glm_timeout: float = Field(default=120.0, description="GLM-4 API超时时间(秒)")
@@ -154,18 +141,18 @@ class CommonConfig(BaseModel):
         description="违规规则配置列表"
     )
 
-    # MinIO配置
+    # MinIO配置 (敏感信息优先从环境变量读取)
     minio_endpoint: str = Field(default="localhost:9000", description="MinIO服务地址")
-    minio_access_key: str = Field(default="admin", description="MinIO访问密钥")
-    minio_secret_key: str = Field(default="adminpassword", description="MinIO密钥")
+    minio_access_key: str = Field(default="", description="MinIO访问密钥(从环境变量SCREEN_MINIO_ACCESS_KEY读取)")
+    minio_secret_key: str = Field(default="", description="MinIO密钥(从环境变量SCREEN_MINIO_SECRET_KEY读取)")
     minio_bucket_name: str = Field(default="violations", description="MinIO存储桶名称")
     minio_secure: bool = Field(default=False, description="是否使用HTTPS")
 
-    # RabbitMQ配置
+    # RabbitMQ配置 (敏感信息优先从环境变量读取)
     rabbitmq_host: str = Field(default="localhost", description="RabbitMQ主机")
     rabbitmq_port: int = Field(default=5672, description="RabbitMQ端口")
-    rabbitmq_username: str = Field(default="admin", description="RabbitMQ用户名")
-    rabbitmq_password: str = Field(default="adminpassword", description="RabbitMQ密码")
+    rabbitmq_username: str = Field(default="", description="RabbitMQ用户名(从环境变量SCREEN_RABBITMQ_USERNAME读取)")
+    rabbitmq_password: str = Field(default="", description="RabbitMQ密码(从环境变量SCREEN_RABBITMQ_PASSWORD读取)")
     rabbitmq_queue: str = Field(default="violations", description="RabbitMQ队列名称")
     rabbitmq_exchange: str = Field(default="", description="RabbitMQ交换器(默认为空)")
     rabbitmq_virtual_host: str = Field(default="/", description="RabbitMQ虚拟主机")

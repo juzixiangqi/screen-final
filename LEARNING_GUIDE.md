@@ -849,7 +849,7 @@ CLASS_NAMES = {
     1: 'door_open',
     2: 'warning_light',
     3: 'squat',
-    4: 'your_new_class'  # 添加新类别
+    4: 'door_out'       # 门出口标识（用于逆向闯入检测）
 }
 ```
 

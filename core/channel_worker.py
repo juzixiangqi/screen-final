@@ -144,14 +144,9 @@ class ChannelWorker(multiprocessing.Process):
 
     def _setup_logging(self):
         """配置进程日志"""
-        # 使用多进程安全的方式输出日志
-        logging.basicConfig(
-            level=logging.INFO,
-            format=f'%(asctime)s - {self.channel_id} - %(name)s - %(levelname)s - %(message)s',
-            handlers=[
-                logging.StreamHandler()
-            ]
-        )
+        # 使用统一的日志配置
+        from utils.logging_config import setup_worker_logging
+        setup_worker_logging(self.channel_id)
 
     def _initialize_components(self) -> bool:
         """初始化所有组件"""
@@ -195,26 +190,30 @@ class ChannelWorker(multiprocessing.Process):
             if not rules:
                 rules = self.common_config.violation_rules
 
-            self.violation_detector = ViolationDetector(
-                rules_config=rules
-            )
+            # 修复: 构建正确的config字典格式
+            # ViolationDetector期望 config={'violation_rules': [...]} 格式
+            violation_config = {
+                'violation_rules': [rule.model_dump() for rule in rules]
+            }
+            self.violation_detector = ViolationDetector(config=violation_config)
             logger.info(f"✅ 违规检测器已初始化")
 
             # 5. 初始化缓冲区管理器
             logger.info(f"[5/7] 初始化缓冲区管理器...")
             self.buffer_manager = BufferManager(
-                duration=self.common_config.buffer_duration,
+                buffer_duration=self.common_config.buffer_duration,
                 fps=fps if fps and fps > 0 else 30.0,
-                max_buffer_size_mb=self.common_config.max_buffer_size_mb
+                output_path=self.common_config.violation_video_path,
+                video_codec=self.common_config.video_codec,
+                video_quality=self.common_config.video_quality,
+                max_buffer_size_mb=self.common_config.max_buffer_size_mb,
+                enable_ai_analysis=self.common_config.enable_ai_analysis
             )
             logger.info(f"✅ 缓冲区管理器已初始化")
 
             # 6. 初始化录制管理器
             logger.info(f"[6/7] 初始化录制管理器...")
-            self.recording_manager = ViolationRecordingManager(
-                buffer_manager=self.buffer_manager,
-                save_path=self.common_config.violation_video_path
-            )
+            self.recording_manager = ViolationRecordingManager()
             logger.info(f"✅ 录制管理器已初始化")
 
             # 7. 初始化帧率控制器和WebRTC组件
@@ -274,11 +273,23 @@ class ChannelWorker(multiprocessing.Process):
                 self._handle_control_command(control_msg)
 
             # 2. 读取视频帧
-            ret, frame = self.video_input.read()
+            ret, frame, video_timestamp = self.video_input.read()
             if not ret:
-                logger.warning(f"无法读取帧: {self.channel_id}")
-                time.sleep(0.01)
-                continue
+                # 检查是否是视频结束（仅对本地文件有效）
+                if self.video_input.is_video_finished():
+                    logger.info(f"视频文件播放完毕，停止通道监控: {self.channel_id}")
+                    # 发送视频结束通知
+                    if self.ipc:
+                        self.ipc.report_video_finished()
+                    # 停止Worker
+                    self.is_running.clear()
+                    self.should_stop.set()
+                    break
+                else:
+                    # 其他读取失败（如摄像头断开），短暂等待后重试
+                    logger.warning(f"无法读取帧: {self.channel_id}")
+                    time.sleep(0.01)
+                    continue
 
             # 3. YOLO检测
             detections = self.detector.detect(frame)

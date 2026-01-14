@@ -420,3 +420,35 @@ class MinIOStorageManager:
     def is_connected(self) -> bool:
         """检查是否已连接"""
         return self._connected
+
+    def health_check(self) -> bool:
+        """
+        执行健康检查，验证连接是否正常
+        
+        Returns:
+            连接是否健康
+        """
+        if not self._connected or not self._client:
+            return False
+        
+        try:
+            # 检查存储桶是否存在作为健康检查
+            self._client.bucket_exists(self.bucket_name)
+            return True
+        except Exception as e:
+            logger.warning(f"MinIO健康检查失败: {e}")
+            self._connected = False
+            return False
+
+    def ensure_connected(self) -> bool:
+        """
+        确保连接可用，如果断开则尝试重连
+        
+        Returns:
+            连接是否可用
+        """
+        if self.health_check():
+            return True
+        
+        logger.info("尝试重新连接MinIO...")
+        return self.connect()

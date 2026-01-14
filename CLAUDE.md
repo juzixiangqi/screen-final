@@ -489,7 +489,7 @@ screenFinal/
 
 **通用问题:**
 1. **摄像头无法打开**: 检查`video_source.path`是否正确,RTSP URL格式是否标准
-2. **YOLO检测失败**: 确认模型文件存在且类别ID映射正确(0:person, 1:door_open, 2:warning_light, 3:squat)
+2. **YOLO检测失败**: 确认模型文件存在且类别ID映射正确(0:person, 1:door_open, 2:warning_light, 3:squat, 4:door_out)
 3. **性能过低**: 尝试降低`yolo_imgsz`或限制`detection_fps`
 4. **内存占用过高**: 减少`buffer_duration`或`max_buffer_size_mb`
 

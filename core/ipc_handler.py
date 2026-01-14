@@ -22,6 +22,7 @@ class IPCMessage:
     STATUS_REPORT = "status_report"  # 状态报告
     ERROR_REPORT = "error_report"  # 错误报告
     HEARTBEAT = "heartbeat"  # 心跳
+    VIDEO_FINISHED = "video_finished"  # 视频播放完毕
 
     # 主进程 → Worker
     STOP_COMMAND = "stop"  # 停止命令
@@ -243,6 +244,26 @@ class IPCHandler:
             }, block=False)
         except Exception as e:
             logger.debug(f"心跳发送失败: {e}")
+
+    def report_video_finished(self):
+        """
+        Worker报告视频播放完毕
+        
+        当本地视频文件播放结束时调用，通知主进程该通道已结束
+        """
+        try:
+            self.status_queue.put({
+                'type': IPCMessage.VIDEO_FINISHED,
+                'channel_id': self.channel_id,
+                'timestamp': time.time(),
+                'data': {
+                    'reason': 'video_file_ended',
+                    'message': f'通道 {self.channel_id} 视频播放完毕'
+                }
+            }, block=False)
+            logger.info(f"视频结束通知已发送: {self.channel_id}")
+        except Exception as e:
+            logger.error(f"视频结束通知发送失败: {e}")
 
     def receive_control(self, timeout: float = 0.1) -> Optional[Dict[str, Any]]:
         """

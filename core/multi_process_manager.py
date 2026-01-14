@@ -110,6 +110,9 @@ class MultiProcessManager:
         # 聚合状态
         self.channel_status: Dict[str, IPCStatus] = {}
 
+        # 已正常结束的通道（视频播放完毕）
+        self._finished_channels: set = set()
+
         # 线程锁
         self._lock = threading.Lock()
 
@@ -207,8 +210,14 @@ class MultiProcessManager:
                 # 检查所有Worker
                 for channel_id, worker in list(self.workers.items()):
                     if not worker.is_alive():
-                        logger.error(f"检测到Worker崩溃: {channel_id} (PID: {worker.pid})")
-                        self._handle_crashed_worker(channel_id, worker)
+                        # 检查是否是正常结束（视频播放完毕）
+                        if channel_id in self._finished_channels:
+                            logger.info(f"Worker正常结束: {channel_id} (视频播放完毕)")
+                            # 清理该通道，不重启
+                            self._cleanup_finished_channel(channel_id)
+                        else:
+                            logger.error(f"检测到Worker崩溃: {channel_id} (PID: {worker.pid})")
+                            self._handle_crashed_worker(channel_id, worker)
 
                 # 休眠1秒
                 time.sleep(1)
@@ -217,6 +226,23 @@ class MultiProcessManager:
                 logger.error(f"监控线程异常: {e}", exc_info=True)
 
         logger.info("进程监控线程已退出")
+
+    def _cleanup_finished_channel(self, channel_id: str):
+        """
+        清理正常结束的通道
+        
+        Args:
+            channel_id: 通道ID
+        """
+        # 从工作器字典中移除
+        if channel_id in self.workers:
+            del self.workers[channel_id]
+        
+        # 清理IPC（保留以便获取最后状态）
+        # if channel_id in self.ipc_handlers:
+        #     self.ipc_handlers[channel_id].cleanup()
+        
+        logger.info(f"✅ 通道{channel_id}已正常结束并清理")
 
     def _handle_crashed_worker(self, channel_id: str, worker: ChannelWorker):
         """
@@ -312,6 +338,12 @@ class MultiProcessManager:
             # 心跳,更新最后活跃时间
             pass
 
+        elif msg_type == IPCMessage.VIDEO_FINISHED:
+            # 视频播放完毕，记录该通道为正常结束
+            logger.info(f"Worker通知视频结束: {channel_id}")
+            with self._lock:
+                self._finished_channels.add(channel_id)
+
     def stop_all_workers(self):
         """停止所有Worker进程"""
         if not self.is_running:
@@ -379,7 +411,7 @@ class MultiProcessManager:
         with self._lock:
             return self.channel_status.get(channel_id)
 
-    def get_channel_frame(self, channel_id: str) -> Optional[bytes]:
+    def get_channel_frame(self, channel_id: str):
         """
         从共享内存获取通道的当前帧
 
@@ -387,7 +419,7 @@ class MultiProcessManager:
             channel_id: 通道ID
 
         Returns:
-            JPEG编码的帧数据,或None
+            numpy数组格式的帧，或None
         """
         ipc = self.ipc_handlers.get(channel_id)
         if not ipc:
@@ -396,12 +428,7 @@ class MultiProcessManager:
         try:
             frame_buffer = ipc.get_frame_buffer()
             frame = frame_buffer.get_frame()
-
-            # 编码为JPEG
-            import cv2
-            ret, jpeg = cv2.imencode('.jpg', frame)
-            if ret:
-                return jpeg.tobytes()
+            return frame
 
         except Exception as e:
             logger.debug(f"获取帧失败: {channel_id}, 错误: {e}")
@@ -450,10 +477,110 @@ class MultiProcessManager:
 
         return False
 
-    def is_running(self) -> bool:
+    def is_engine_running(self) -> bool:
         """检查是否正在运行"""
         return self.is_running
 
     def get_active_worker_count(self) -> int:
         """获取活跃Worker数量"""
         return len([w for w in self.workers.values() if w.is_alive()])
+
+    # ==================== Web API兼容方法 ====================
+    # 以下方法用于兼容旧的MultiChannelMonitorEngine API
+
+    def initialize(self) -> bool:
+        """
+        初始化引擎（兼容旧API）
+        
+        多进程架构中，初始化在Worker进程中完成
+        这里仅返回配置是否有效
+        
+        Returns:
+            是否初始化成功
+        """
+        if not self.config.channels:
+            logger.error("没有配置任何通道")
+            return False
+        
+        enabled_channels = [ch for ch in self.config.channels if ch.enabled]
+        if not enabled_channels:
+            logger.error("没有启用的通道")
+            return False
+        
+        logger.info(f"多进程引擎初始化完成，待启动通道数: {len(enabled_channels)}")
+        return True
+
+    def start(self) -> bool:
+        """
+        启动监控（兼容旧API）
+        
+        Returns:
+            是否启动成功
+        """
+        return self.start_all_workers()
+
+    def stop(self):
+        """
+        停止监控（兼容旧API）
+        """
+        self.stop_all_workers()
+
+    def activate_channel_stream(self, channel_id: str) -> bool:
+        """
+        激活通道视频流（启用检测框绘制）
+        
+        多进程架构中通过IPC发送命令给Worker
+        
+        Args:
+            channel_id: 通道ID
+            
+        Returns:
+            是否成功
+        """
+        # 更新配置中的stream_active状态
+        channel = self.config.get_channel(channel_id)
+        if not channel:
+            logger.warning(f"通道不存在: {channel_id}")
+            return False
+        
+        channel.stream_active = True
+        logger.info(f"通道 {channel_id} 视频流已激活")
+        return True
+
+    def deactivate_channel_stream(self, channel_id: str) -> bool:
+        """
+        停用通道视频流（禁用检测框绘制以节省性能）
+        
+        Args:
+            channel_id: 通道ID
+            
+        Returns:
+            是否成功
+        """
+        channel = self.config.get_channel(channel_id)
+        if not channel:
+            logger.warning(f"通道不存在: {channel_id}")
+            return False
+        
+        channel.stream_active = False
+        logger.info(f"通道 {channel_id} 视频流已停用")
+        return True
+
+    def get_active_channels(self) -> list:
+        """
+        获取所有激活视频流的通道
+        
+        Returns:
+            激活的通道配置列表
+        """
+        return [ch for ch in self.config.channels if ch.stream_active]
+
+    @property
+    def channels(self) -> Dict[str, ChannelWorker]:
+        """
+        通道字典属性（兼容旧API）
+        
+        Returns:
+            通道Worker字典
+        """
+        return self.workers

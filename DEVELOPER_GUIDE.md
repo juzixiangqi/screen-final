@@ -140,6 +140,7 @@ VideoInput - 视频输入管理器（对外接口）
 | 1 | door_open | 门（开启状态） |
 | 2 | warning_light | 警示灯（开启状态） |
 | 3 | squat | 违规动作（深蹲） |
+| 4 | door_out | 门出口标识（逆向闯入检测） |
 
 ---
 

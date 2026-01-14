@@ -63,7 +63,8 @@ class YOLODetector:
         0: "person",         # 人员
         1: "door_open",      # 门（开启状态）
         2: "warning_light",  # 警示灯（开启状态）
-        3: "squat"           # 违规动作（深蹲）
+        3: "squat",          # 违规动作（深蹲）
+        4: "door_out"        # 门出口标识（用于逆向闯入检测）
     }
 
     def __init__(self, model_path: str, confidence_threshold: float = 0.5,

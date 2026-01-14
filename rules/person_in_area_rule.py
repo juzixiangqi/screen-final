@@ -16,12 +16,12 @@ class PersonInAreaRule(BaseViolationRule):
     """
     识别区域有人违规规则
 
-    新逻辑：
+    逻辑说明：
     - 每次检测到人员就记录违规状态
     - 违规状态持续时间可配置（默认3秒）
     - 只要检测到就延长时间，避免重复触发
     - 违规事件仅在状态首次激活时触发一次
-    - 全局单一状态（不区分门区域）
+    - 注意：每个通道必须创建独立的规则实例，避免状态共享
     """
 
     def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
@@ -38,7 +38,7 @@ class PersonInAreaRule(BaseViolationRule):
         # 违规状态持续时间（秒）
         self.duration_seconds = self.parameters.get('duration_seconds', 3.0)
 
-        # 全局违规状态（单一状态，不区分门区域）
+        # 实例级违规状态（每个实例独立，避免多通道状态共享）
         self._violation_status = {
             'active': False,
             'expire_timestamp': 0.0,

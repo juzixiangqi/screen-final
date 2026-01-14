@@ -269,6 +269,41 @@ class RabbitMQPublisher:
         """检查是否已连接"""
         return self._connected and self._connection is not None
 
+    def health_check(self) -> bool:
+        """
+        执行健康检查，验证连接是否正常
+        
+        Returns:
+            连接是否健康
+        """
+        if not self._connected or not self._connection:
+            return False
+        
+        try:
+            # 检查连接是否开放
+            if self._connection.is_closed:
+                logger.warning("RabbitMQ连接已关闭")
+                self._connected = False
+                return False
+            return True
+        except Exception as e:
+            logger.warning(f"RabbitMQ健康检查失败: {e}")
+            self._connected = False
+            return False
+
+    def ensure_connected(self) -> bool:
+        """
+        确保连接可用，如果断开则尝试重连
+        
+        Returns:
+            连接是否可用
+        """
+        if self.health_check():
+            return True
+        
+        logger.info("尝试重新连接RabbitMQ...")
+        return self._reconnect()
+
     def close(self) -> None:
         """关闭连接"""
         # 停止异步工作线程

@@ -1,7 +1,7 @@
 """
 Web界面后端API
 提供实时监控、违规记录查询、配置管理等接口
-基于 FastAPI 实现
+基于 FastAPI 实现，使用多进程架构
 """
 
 import logging
@@ -23,20 +23,27 @@ import numpy as np
 import torch
 from config.multi_channel_config import MultiChannelSystemConfig
 from config.multi_channel_config_manager import MultiChannelConfigManager
+from config.settings import get_settings
+from utils.logging_config import setup_logging
 from web.init_handler import InitHandler
-from core.multi_channel_engine import MultiChannelMonitorEngine
+# 使用多进程架构替代线程池模式
+from core.multi_process_manager import MultiProcessManager
 
 
-logging.basicConfig(level=logging.INFO)
+# 初始化日志系统
+setup_logging(include_process_id=True)
 logger = logging.getLogger(__name__)
 
 
 app = FastAPI(title="YOLO安防违规监控平台")
 
-# 添加CORS中间件
+# 获取环境变量配置
+env_settings = get_settings()
+
+# 添加CORS中间件 - 使用环境变量配置的白名单
 app.add_middleware(
     CORSMiddleware,
-    allow_origins=["*"],
+    allow_origins=env_settings.get_cors_origins(),  # 使用配置的CORS白名单
     allow_credentials=True,
     allow_methods=["*"],
     allow_headers=["*"],
@@ -51,10 +58,10 @@ app.mount("/static", StaticFiles(directory=str(BASE_DIR / "static")), name="stat
 # 配置模板
 templates = Jinja2Templates(directory=str(BASE_DIR / "templates"))
 
-# 全局变量（多通道系统）
+# 全局变量（多通道系统 - 使用多进程架构）
 multi_channel_config_manager = MultiChannelConfigManager()
 init_handler = InitHandler()
-multi_channel_engine: MultiChannelMonitorEngine = None
+multi_channel_engine: Optional[MultiProcessManager] = None  # 使用多进程管理器
 monitor_thread: threading.Thread = None
 
 
@@ -181,8 +188,8 @@ async def start_monitor():
 
         config = multi_channel_config_manager.load_config()
 
-        # 创建多通道监控引擎
-        multi_channel_engine = MultiChannelMonitorEngine(config)
+        # 创建多进程监控引擎
+        multi_channel_engine = MultiProcessManager(config)
 
         # 初始化引擎
         if not multi_channel_engine.initialize():
