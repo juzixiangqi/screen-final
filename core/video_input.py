@@ -195,6 +195,7 @@ class FileSource(VideoSource):
                 self._video_finished = False
                 self._start_time = time.time()  # 记录开始时间
                 self._last_read_time = time.time()
+                self.current_frame = 0  # 重置帧计数
                 logger.info(f"成功打开视频文件: {self.source_path}")
                 logger.info(f"分辨率: {self.frame_width}x{self.frame_height}, FPS: {self.fps}, 总帧数: {self.total_frames}")
                 return True
@@ -208,44 +209,57 @@ class FileSource(VideoSource):
 
     def read_frame(self) -> Tuple[bool, Optional[np.ndarray], float]:
         """
-        读取一帧视频,全速读取(不进行帧率控制)
+        读取一帧视频,返回基于帧号计算的视频时间戳
         视频播放完毕后返回最后一帧
 
         Returns:
-            (是否成功, 帧数据, 时间戳)
+            (是否成功, 帧数据, 视频时间戳)
+            视频时间戳 = 帧号 / fps，确保与原始视频播放速度一致
         """
         if not self.is_opened or self.cap is None:
             return False, None, 0.0
 
         # 如果视频已经播放完毕，返回最后一帧
         if self._video_finished:
-            return True, self._last_frame, self.current_frame / self.fps if self.fps > 0 else 0.0
+            # 使用视频时间戳（基于帧号和fps计算）
+            video_timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
+            return True, self._last_frame, video_timestamp
 
         try:
-            # 移除帧率控制,全速读取
-            # 检测引擎会在上层统一控制处理速度
             ret, frame = self.cap.read()
 
             if ret:
                 self.current_frame += 1
                 # 保存最后一帧
                 self._last_frame = frame.copy()
-                # 使用系统时间戳
-                timestamp = time.time()
-                return True, frame, timestamp
+                # 使用基于帧号的视频时间戳（关键修复）
+                # 这确保时间戳与原始视频的fps一致
+                video_timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
+                return True, frame, video_timestamp
             else:
                 # 视频播放完毕
                 logger.info(f"视频文件已播放完毕，共播放{self.current_frame}帧")
                 self._video_finished = True
                 # 返回最后一帧
                 if hasattr(self, '_last_frame'):
-                    timestamp = time.time()
-                    return True, self._last_frame, timestamp
+                    video_timestamp = self.current_frame / self.fps if self.fps > 0 else 0.0
+                    return True, self._last_frame, video_timestamp
                 return False, None, 0.0
 
         except Exception as e:
             logger.error(f"读取帧失败: {e}", exc_info=True)
             return False, None, 0.0
+    
+    def get_video_timestamp(self) -> float:
+        """
+        获取当前帧的视频时间戳（秒）
+        
+        Returns:
+            基于帧号和fps计算的时间戳
+        """
+        if self.fps > 0:
+            return self.current_frame / self.fps
+        return 0.0
     
     def release(self) -> None:
         """释放视频文件资源"""

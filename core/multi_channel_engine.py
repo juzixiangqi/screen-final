@@ -32,12 +32,13 @@ SECONDS_PER_DAY = 86400  # 一天的秒数
 
 
 class SingleChannelMonitor:
-    """单通道监控器 - 处理一路视频流"""
+    """单通道监控器 - 处理一路视频流（优化版）"""
 
     def __init__(self, channel_config: ChannelConfig, common_config,
                  minio_storage: MinIOStorageManager,
                  rabbitmq_publisher: RabbitMQPublisher,
-                 writer_pool: VideoWriterPool):
+                 writer_pool: VideoWriterPool,
+                 shared_detector: Optional[YOLODetector] = None):
         """
         初始化单通道监控器
 
@@ -47,12 +48,14 @@ class SingleChannelMonitor:
             minio_storage: MinIO存储管理器
             rabbitmq_publisher: RabbitMQ发布器
             writer_pool: 视频写入线程池
+            shared_detector: 共享YOLO检测器(可选，节省GPU内存)
         """
         self.channel_config = channel_config
         self.common_config = common_config
         self.minio_storage = minio_storage
         self.rabbitmq_publisher = rabbitmq_publisher
         self.writer_pool = writer_pool
+        self.shared_detector = shared_detector  # 共享检测器
 
         self.channel_id = channel_config.channel_id
 
@@ -133,30 +136,36 @@ class SingleChannelMonitor:
             logger.info(f"   - 分辨率: {frame_size[0]}x{frame_size[1]}")
             logger.info(f"   - FPS: {fps:.2f}")
 
-            # 2. 初始化YOLO检测器
+            # 2. 初始化YOLO检测器 - 优先使用共享检测器
             logger.info(f"[2/6] 正在初始化YOLO检测器...")
-            # 根据force_cpu配置选择设备
-            device = 'cpu' if self.common_config.force_cpu else None
-            logger.info(f"通道 {self.channel_id} YOLO检测器使用设备: {device if device else '自动选择'}")
-
-            self.detector = YOLODetector(
-                model_path=self.common_config.model_path,
-                confidence_threshold=self.common_config.detection_confidence,
-                imgsz=self.common_config.yolo_imgsz,
-                device=device,
-                enable_performance_logging=self.common_config.enable_performance_logging
-            )
-
-            # 加载YOLO模型
-            if not self.detector.load_model():
-                logger.error(f"❌ 通道 {self.channel_id} YOLO模型加载失败")
-                return False
-
-            logger.info(f"✅ YOLO检测器初始化成功")
-            logger.info(f"   - 模型路径: {self.common_config.model_path}")
-            logger.info(f"   - 置信度阈值: {self.common_config.detection_confidence}")
-            logger.info(f"   - 图像尺寸: {self.common_config.yolo_imgsz}")
-            logger.info(f"   - 运行设备: {device if device else '自动选择'}")
+                        
+            if self.shared_detector is not None:
+                # 使用共享检测器 - 节省GPU内存
+                self.detector = self.shared_detector
+                logger.info(f"✓ 使用共享YOLO检测器 (节省GPU内存)")
+            else:
+                # 创建独立检测器
+                device = 'cpu' if self.common_config.force_cpu else None
+                logger.info(f"通道 {self.channel_id} YOLO检测器使用设备: {device if device else '自动选择'}")
+            
+                self.detector = YOLODetector(
+                    model_path=self.common_config.model_path,
+                    confidence_threshold=self.common_config.detection_confidence,
+                    imgsz=self.common_config.yolo_imgsz,
+                    device=device,
+                    enable_performance_logging=self.common_config.enable_performance_logging
+                )
+            
+                # 加载YOLO模型
+                if not self.detector.load_model():
+                    logger.error(f"❌ 通道 {self.channel_id} YOLO模型加载失败")
+                    return False
+            
+                logger.info(f"✓ YOLO检测器初始化成功")
+                logger.info(f"   - 模型路径: {self.common_config.model_path}")
+                logger.info(f"   - 置信度阈值: {self.common_config.detection_confidence}")
+                logger.info(f"   - 图像尺寸: {self.common_config.yolo_imgsz}")
+                logger.info(f"   - 运行设备: {device if device else '自动选择'}")
 
             # 3. 初始化跟踪器
             logger.info(f"[3/6] 正在初始化跟踪器...")
@@ -710,27 +719,25 @@ class SingleChannelMonitor:
             return False
 
         try:
-            # 使用系统时间作为统一时间戳（解决视频播放完毕后timestamp不增长的问题）
-            system_timestamp = time.time()
-
-            # 1. 读取帧
-            ret, frame, _ = self.video_input.read()  # 忽略返回的timestamp，使用系统时间
+            # 1. 读取帧 - 使用视频返回的时间戳（基于帧号和fps计算）
+            ret, frame, video_timestamp = self.video_input.read()
             if not ret:
                 logger.warning(f"通道 {self.channel_id} 无法读取帧")
                 return False
 
-            # 2. YOLO检测(在检测区域内)
+            # 2. YOLO检测(在检测区域内) - 使用视频时间戳
             detection_area = self.channel_config.detection_area
             detections = self.detector.detect(
                 frame=frame,
                 detection_area=(detection_area.x1, detection_area.y1,
                                detection_area.x2, detection_area.y2),
-                timestamp=system_timestamp  # 传递时间戳
+                timestamp=video_timestamp  # 使用视频时间戳
             )
 
             # 调试日志: 输出检测结果
             if self.frame_count % 30 == 0:  # 每30帧输出一次，避免日志过多
-                logger.info(f"[通道{self.channel_id}] 帧{self.frame_count}: 检测到 {len(detections)} 个目标")
+                logger.info(f"[通道{self.channel_id}] 帧{self.frame_count}: 检测到 {len(detections)} 个目标, "
+                           f"视频时间={video_timestamp:.2f}s")
                 # 统计各类别数量
                 class_counts = {}
                 for det in detections:
@@ -764,7 +771,7 @@ class SingleChannelMonitor:
                 with self._frame_lock:
                     self._current_frame = frame
 
-            # 5. 违规检测
+            # 5. 违规检测 - 使用视频时间戳
             # 检查是否有配置门区域
             if self.channel_config.doors:
                 # 有门区域配置：对每个门区域进行违规检测
@@ -774,7 +781,7 @@ class SingleChannelMonitor:
                         'detections': detections,
                         'tracked_objects': tracked_objects,
                         'frame': frame,
-                        'frame_timestamp': system_timestamp  # 使用统一系统时间
+                        'frame_timestamp': video_timestamp  # 使用视频时间戳
                     }
 
                     violations = self.violation_detector.check_violations(context)
@@ -787,8 +794,8 @@ class SingleChannelMonitor:
                             completed_task = self.recording_manager.on_violation_detected(
                                 door_id=door.door_id,
                                 violation_type=violation.violation_type,
-                                event_timestamp=violation.event_timestamp if violation.event_timestamp is not None else system_timestamp,
-                                current_timestamp=system_timestamp  # 使用系统时间
+                                event_timestamp=violation.event_timestamp if violation.event_timestamp is not None else video_timestamp,
+                                current_timestamp=video_timestamp  # 使用视频时间戳
                             )
 
                             # 如果有已完成的任务需要保存
@@ -802,7 +809,7 @@ class SingleChannelMonitor:
                     'detections': detections,
                     'tracked_objects': tracked_objects,
                     'frame': frame,
-                    'frame_timestamp': system_timestamp  # 使用统一系统时间
+                    'frame_timestamp': video_timestamp  # 使用视频时间戳
                 }
 
                 violations = self.violation_detector.check_violations(context)
@@ -815,24 +822,21 @@ class SingleChannelMonitor:
                         completed_task = self.recording_manager.on_violation_detected(
                             door_id=self.channel_id,  # 使用通道ID
                             violation_type=violation.violation_type,
-                            event_timestamp=violation.event_timestamp if violation.event_timestamp is not None else system_timestamp,
-                            current_timestamp=system_timestamp  # 使用系统时间
+                            event_timestamp=violation.event_timestamp if violation.event_timestamp is not None else video_timestamp,
+                            current_timestamp=video_timestamp  # 使用视频时间戳
                         )
 
                         # 如果有已完成的任务需要保存
                         if completed_task:
                             self._save_recording_task(completed_task)
 
-            # 6. 添加到缓冲区（使用系统时间戳）
-            # 优化: 只有当有活跃录制任务时才添加到缓冲区
-            if self.recording_manager and self.recording_manager.has_active_task(
-                self.channel_config.doors[0].door_id if self.channel_config.doors else self.channel_id
-            ):
-                self.buffer_manager.add_frame(frame, system_timestamp)
+            # 6. 始终维护缓冲区（优化：确保捕获违规前画面）
+            # 无论是否有活跃录制任务，都始终维护缓冲区
+            self.buffer_manager.add_frame(frame, video_timestamp)
 
-            # 7. 检查并完成录制任务（使用系统时间戳）
+            # 7. 检查并完成录制任务（使用视频时间戳）
             if self.recording_manager:
-                completed_tasks = self.recording_manager.check_and_complete_tasks(system_timestamp)
+                completed_tasks = self.recording_manager.check_and_complete_tasks(video_timestamp)
                 for task in completed_tasks:
                     self._save_recording_task(task)
 
@@ -896,7 +900,13 @@ class SingleChannelMonitor:
 
 
 class MultiChannelMonitorEngine:
-    """多通道监控引擎 - 同时处理8路视频"""
+    """多通道监控引擎 - 同时处理多路视频（优化版）
+    
+    优化点:
+    1. 共享YOLO检测器 - 节省GPU内存
+    2. 性能监控 - 跟踪FPS和资源使用
+    3. 智能缓冲 - 始终维护缓冲区确保捕获违规前画面
+    """
 
     def __init__(self, config: MultiChannelSystemConfig):
         """
@@ -941,27 +951,112 @@ class MultiChannelMonitorEngine:
 
         # 运行状态
         self.is_running = False
+        
+        # 共享YOLO检测器 - 节省GPU内存
+        self.shared_detector: Optional[YOLODetector] = None
+        
+        # 性能监控统计
+        self._perf_start_time: Optional[float] = None
+        self._total_frames_processed = 0
+    
+    def _init_shared_detector(self) -> bool:
+        """
+        初始化共享YOLO检测器 - 所有通道共享一个检测器以节省GPU内存
+        
+        Returns:
+            是否初始化成功
+        """
+        try:
+            # 根据force_cpu配置选择设备
+            device = 'cpu' if self.config.common.force_cpu else None
+            
+            self.shared_detector = YOLODetector(
+                model_path=self.config.common.model_path,
+                confidence_threshold=self.config.common.detection_confidence,
+                imgsz=self.config.common.yolo_imgsz,
+                device=device,
+                enable_performance_logging=self.config.common.enable_performance_logging
+            )
+            
+            if not self.shared_detector.load_model():
+                logger.error("共享YOLO检测器加载模型失败")
+                return False
+            
+            logger.info(f"✓ 共享YOLO检测器初始化成功")
+            logger.info(f"   - 模型: {self.config.common.model_path}")
+            logger.info(f"   - 设备: {device if device else '自动选择(GPU优先)'}")
+            logger.info(f"   - 置信度阈值: {self.config.common.detection_confidence}")
+            logger.info(f"   - 图像尺寸: {self.config.common.yolo_imgsz}")
+            return True
+            
+        except Exception as e:
+            logger.error(f"初始化共享YOLO检测器失败: {e}")
+            return False
+    
+    def get_performance_stats(self) -> dict:
+        """
+        获取性能统计信息
+        
+        Returns:
+            性能统计字典
+        """
+        stats = {
+            'is_running': self.is_running,
+            'channels': {},
+            'total_violations': 0,
+            'shared_detector': self.shared_detector is not None
+        }
+        
+        for channel_id, monitor in self.channel_monitors.items():
+            channel_stats = monitor.get_stats()
+            stats['channels'][channel_id] = channel_stats
+            stats['total_violations'] += channel_stats.get('violation_count', 0)
+        
+        # 计算总体FPS
+        if self._perf_start_time:
+            elapsed = time.time() - self._perf_start_time
+            if elapsed > 0:
+                stats['elapsed_seconds'] = elapsed
+                stats['avg_fps'] = self._total_frames_processed / elapsed
+        
+        return stats
 
     def initialize(self) -> bool:
-        """初始化所有组件"""
+        """初始化所有组件 - 优化版，共享YOLO检测器"""
         try:
-            logger.info("初始化多通道监控引擎...")
+            logger.info("="*60)
+            logger.info("初始化多通道监控引擎 (优化版)")
+            logger.info("="*60)
 
             # 1. 连接MinIO (非致命错误,仅警告)
+            logger.info("[1/5] 连接MinIO存储服务...")
             if not self.minio_storage.connect():
                 logger.warning("⚠️ 连接MinIO失败,违规视频将无法上传到对象存储")
-                logger.warning("⚠️ 请检查MinIO服务是否启动,或检查配置中的连接信息")
+            else:
+                logger.info("✓ MinIO连接成功")
 
             # 2. 连接RabbitMQ (非致命错误,仅警告)
+            logger.info("[2/5] 连接RabbitMQ消息队列...")
             if not self.rabbitmq_publisher.connect():
                 logger.warning("⚠️ 连接RabbitMQ失败,违规通知将无法发送")
-                logger.warning("⚠️ 请检查RabbitMQ服务是否启动,或检查配置中的连接信息")
+            else:
+                logger.info("✓ RabbitMQ连接成功")
 
             # 3. 预热线程池
+            logger.info("[3/5] 预热视频写入线程池...")
             if not self.writer_pool.warm_up():
                 logger.warning("视频写入线程池预热失败,可能导致首次保存卡顿")
+            else:
+                logger.info("✓ 线程池预热成功")
+            
+            # 4. 初始化共享YOLO检测器 (节省GPU内存)
+            logger.info("[4/5] 初始化共享YOLO检测器...")
+            if not self._init_shared_detector():
+                logger.error("共享YOLO检测器初始化失败")
+                return False
 
-            # 4. 初始化所有启用的通道
+            # 5. 初始化所有启用的通道 - 使用共享检测器
+            logger.info("[5/5] 初始化视频通道...")
             enabled_channels = self.config.get_enabled_channels()
             logger.info(f"发现 {len(enabled_channels)} 个启用的通道")
 
@@ -971,16 +1066,21 @@ class MultiChannelMonitorEngine:
                     common_config=self.config.common,
                     minio_storage=self.minio_storage,
                     rabbitmq_publisher=self.rabbitmq_publisher,
-                    writer_pool=self.writer_pool
+                    writer_pool=self.writer_pool,
+                    shared_detector=self.shared_detector  # 传递共享检测器
                 )
 
                 if monitor.initialize():
                     self.channel_monitors[channel_config.channel_id] = monitor
-                    logger.info(f"通道 {channel_config.channel_id} 初始化成功")
+                    logger.info(f"✓ 通道 {channel_config.channel_id} 初始化成功")
                 else:
-                    logger.error(f"通道 {channel_config.channel_id} 初始化失败,跳过")
+                    logger.error(f"✗ 通道 {channel_config.channel_id} 初始化失败,跳过")
 
-            logger.info(f"多通道监控引擎初始化完成,成功初始化 {len(self.channel_monitors)} 个通道")
+            logger.info("="*60)
+            logger.info(f"多通道监控引擎初始化完成")
+            logger.info(f"成功初始化 {len(self.channel_monitors)} 个通道")
+            logger.info(f"GPU内存优化: 共享YOLO检测器")
+            logger.info("="*60)
 
             # 至少需要一个通道成功初始化
             if len(self.channel_monitors) == 0:

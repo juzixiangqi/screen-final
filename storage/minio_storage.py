@@ -1,17 +1,26 @@
-"""
-MinIO对象存储管理器
+"""MinIO对象存储管理器
 负责将违规视频上传到MinIO对象存储
+支持高效H.264编码与CRF质量控制
 """
 
 import logging
 import uuid
+import subprocess
+import tempfile
+import os
 from pathlib import Path
-from typing import Optional
+from typing import Optional, Tuple
 import cv2
 import numpy as np
 
 
 logger = logging.getLogger(__name__)
+
+
+# 视频编码配置
+DEFAULT_CRF = 23  # CRF质量级别 (18=高质量大文件, 23=平衡, 28=小文件)
+DEFAULT_PRESET = 'medium'  # 编码速度预设 (ultrafast/fast/medium/slow)
+MAX_VIDEO_BITRATE = '2M'  # 最大码率限制
 
 
 class MinIOStorageManager:
@@ -73,15 +82,212 @@ class MinIOStorageManager:
             logger.error(f"连接MinIO服务器失败: {e}")
             return False
 
-    def upload_violation_video(self, frames: list, fps: float,
-                               metadata: dict) -> Optional[str]:
+    def _encode_video_with_ffmpeg_pipe(self, frames: list, fps: float,
+                                         output_path: str, crf: int = DEFAULT_CRF,
+                                         preset: str = DEFAULT_PRESET) -> bool:
         """
-        上传违规视频到MinIO
+        使用ffmpeg管道模式编码视频 - 避免中间文件，最高效
 
         Args:
-            frames: 视频帧列表 (numpy数组列表)
+            frames: 视频帧列表 (BGR格式)
+            fps: 帧率
+            output_path: 输出文件路径
+            crf: 质量级别 (18-28, 越小越好)
+            preset: 编码速度预设
+
+        Returns:
+            是否成功
+        """
+        if not frames:
+            return False
+
+        height, width = frames[0].shape[:2]
+
+        try:
+            # 使用ffmpeg管道模式，直接将原始帧输入
+            # 这样避免了先写入未压缩文件再重新编码的开销
+            cmd = [
+                'ffmpeg', '-y',
+                '-f', 'rawvideo',
+                '-vcodec', 'rawvideo',
+                '-s', f'{width}x{height}',
+                '-pix_fmt', 'bgr24',  # OpenCV默认BGR格式
+                '-r', str(fps),
+                '-i', '-',  # 从标准输入读取
+                '-c:v', 'libx264',
+                '-crf', str(crf),
+                '-preset', preset,
+                '-pix_fmt', 'yuv420p',  # 确保浏览器兼容
+                '-movflags', '+faststart',  # 优化流媒体播放
+                '-maxrate', MAX_VIDEO_BITRATE,
+                '-bufsize', '4M',
+                output_path
+            ]
+
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE
+            )
+
+            # 写入所有帧到管道
+            for frame in frames:
+                process.stdin.write(frame.tobytes())
+
+            process.stdin.close()
+            process.wait(timeout=120)  # 2分钟超时
+
+            if process.returncode != 0:
+                stderr = process.stderr.read().decode('utf-8', errors='ignore')
+                logger.error(f"ffmpeg编码失败: {stderr[:500]}")
+                return False
+
+            # 检查文件大小
+            if os.path.exists(output_path):
+                file_size = os.path.getsize(output_path) / (1024 * 1024)
+                logger.info(f"ffmpeg管道编码完成: {len(frames)}帧, "
+                           f"CRF={crf}, 文件大小={file_size:.2f}MB")
+                return True
+
+            return False
+
+        except subprocess.TimeoutExpired:
+            process.kill()
+            logger.error("ffmpeg编码超时")
+            return False
+        except Exception as e:
+            logger.error(f"ffmpeg管道编码异常: {e}")
+            return False
+
+    def _encode_video_with_imageio(self, frames: list, fps: float,
+                                    output_path: str, crf: int = DEFAULT_CRF) -> bool:
+        """
+        使用imageio+pyav编码视频 - 作为ffmpeg的备选方案
+
+        Args:
+            frames: 视频帧列表 (BGR格式)
+            fps: 帧率
+            output_path: 输出文件路径
+            crf: 质量级别
+
+        Returns:
+            是否成功
+        """
+        try:
+            import imageio.v3 as iio
+
+            # BGR转RGB
+            rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames]
+
+            # 使用pyav插件支持更多参数
+            iio.imwrite(
+                output_path,
+                rgb_frames,
+                fps=fps,
+                codec='libx264',
+                plugin='pyav',
+                output_params=[
+                    '-crf', str(crf),
+                    '-preset', DEFAULT_PRESET,
+                    '-pix_fmt', 'yuv420p',
+                    '-movflags', '+faststart'
+                ]
+            )
+
+            if os.path.exists(output_path):
+                file_size = os.path.getsize(output_path) / (1024 * 1024)
+                logger.info(f"imageio编码完成: {len(frames)}帧, CRF={crf}, "
+                           f"文件大小={file_size:.2f}MB")
+                return True
+
+            return False
+
+        except ImportError:
+            logger.warning("未安装imageio或pyav")
+            return False
+        except Exception as e:
+            logger.error(f"imageio编码失败: {e}")
+            return False
+
+    def _encode_video_with_opencv(self, frames: list, fps: float,
+                                   output_path: str) -> bool:
+        """
+        使用OpenCV编码视频 - 最后的回退方案
+
+        Args:
+            frames: 视频帧列表 (BGR格式)
+            fps: 帧率
+            output_path: 输出文件路径
+
+        Returns:
+            是否成功
+        """
+        if not frames:
+            return False
+
+        height, width = frames[0].shape[:2]
+
+        # 尝试多种编码器
+        fourcc_options = ['avc1', 'H264', 'mp4v', 'X264']
+
+        writer = None
+        for fourcc_code in fourcc_options:
+            try:
+                fourcc = cv2.VideoWriter_fourcc(*fourcc_code)
+                writer = cv2.VideoWriter(output_path, fourcc, fps, (width, height))
+
+                if writer.isOpened():
+                    logger.info(f"使用OpenCV编码器: {fourcc_code}")
+                    break
+                else:
+                    writer.release()
+                    writer = None
+            except Exception as e:
+                logger.debug(f"编码器 {fourcc_code} 失败: {e}")
+                if writer:
+                    writer.release()
+                    writer = None
+
+        if writer is None or not writer.isOpened():
+            logger.error("所有OpenCV编码器都失败")
+            return False
+
+        try:
+            for frame in frames:
+                writer.write(frame)
+        finally:
+            writer.release()
+
+        if os.path.exists(output_path):
+            file_size = os.path.getsize(output_path) / (1024 * 1024)
+            logger.info(f"OpenCV编码完成: {len(frames)}帧, 文件大小={file_size:.2f}MB")
+            return True
+
+        return False
+
+    def _check_ffmpeg_available(self) -> bool:
+        """检查ffmpeg是否可用"""
+        try:
+            result = subprocess.run(
+                ['ffmpeg', '-version'],
+                capture_output=True,
+                timeout=5
+            )
+            return result.returncode == 0
+        except (FileNotFoundError, subprocess.TimeoutExpired):
+            return False
+
+    def upload_violation_video(self, frames: list, fps: float,
+                               metadata: dict, crf: int = DEFAULT_CRF) -> Optional[str]:
+        """
+        上传违规视频到MinIO - 支持高效压缩
+
+        Args:
+            frames: 视频帧列表 (numpy数组列表, BGR格式)
             fps: 帧率
             metadata: 元数据字典 (包含通道ID、时间等信息)
+            crf: 视频质量 (18=高质量, 23=平衡, 28=小文件)
 
         Returns:
             MinIO中的对象名,失败返回None
@@ -90,114 +296,49 @@ class MinIOStorageManager:
             logger.error("MinIO未连接,无法上传视频")
             return None
 
+        if not frames:
+            logger.error("视频帧列表为空")
+            return None
+
         try:
-            # 生成唯一文件名 (UUID防止冲突)
-            file_ext = ".mp4"
-            object_name = f"{uuid.uuid4()}{file_ext}"
+            # 生成唯一文件名
+            object_name = f"{uuid.uuid4()}.mp4"
 
             # 创建临时文件
-            import tempfile
-            with tempfile.NamedTemporaryFile(suffix=file_ext, delete=False) as tmp_file:
+            with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as tmp_file:
                 temp_path = tmp_file.name
 
-            # 使用OpenCV写入视频到临时文件
-            if len(frames) == 0:
-                logger.error("视频帧列表为空")
-                return None
-
+            encode_success = False
             height, width = frames[0].shape[:2]
 
-            # 尝试使用ffmpeg进行编码(优先,支持CRF质量控制)
-            # 如果ffmpeg不可用,回退到OpenCV
-            use_ffmpeg = False
-            try:
-                import subprocess
-                # 检查ffmpeg是否可用
-                result = subprocess.run(['ffmpeg', '-version'],
-                                      capture_output=True, timeout=2)
-                if result.returncode == 0:
-                    use_ffmpeg = True
-                    logger.info("使用ffmpeg进行视频编码(CRF=23,高质量压缩)")
-            except (FileNotFoundError, subprocess.TimeoutExpired):
-                logger.warning("ffmpeg不可用,回退到OpenCV编码器")
+            logger.info(f"开始编码视频: {len(frames)}帧, {width}x{height}, "
+                       f"fps={fps:.2f}, CRF={crf}")
 
-            if use_ffmpeg:
-                # 使用ffmpeg编码,支持CRF质量控制
-                # 先保存为未压缩的avi临时文件
-                temp_uncompressed = temp_path.replace('.mp4', '_temp.avi')
-                try:
-                    # 使用OpenCV写入未压缩视频
-                    fourcc = cv2.VideoWriter_fourcc(*'DIB ')  # 未压缩RGB
-                    writer = cv2.VideoWriter(temp_uncompressed, fourcc, fps, (width, height))
-                    if not writer.isOpened():
-                        raise RuntimeError("无法创建临时VideoWriter")
+            # 策略: 优先使用ffmpeg管道模式 (CRF生效，无中间文件)
+            if self._check_ffmpeg_available():
+                logger.info("使用ffmpeg管道模式编码 (CRF压缩生效)")
+                encode_success = self._encode_video_with_ffmpeg_pipe(
+                    frames, fps, temp_path, crf=crf
+                )
 
-                    for frame in frames:
-                        writer.write(frame)
-                    writer.release()
+            # 备选: imageio+pyav
+            if not encode_success:
+                logger.info("尝试imageio+pyav编码")
+                encode_success = self._encode_video_with_imageio(
+                    frames, fps, temp_path, crf=crf
+                )
 
-                    # 使用ffmpeg重新编码为H.264,设置CRF=23(高质量,较小文件)
-                    subprocess.run([
-                        'ffmpeg', '-y',  # 覆盖输出文件
-                        '-i', temp_uncompressed,  # 输入文件
-                        '-c:v', 'libx264',  # H.264编码器
-                        '-crf', '23',  # CRF值(18-28,23为高质量默认值)
-                        '-preset', 'medium',  # 编码速度平衡
-                        '-pix_fmt', 'yuv420p',  # 像素格式,确保兼容性
-                        temp_path  # 输出文件
-                    ], check=True, capture_output=True, timeout=60)
+            # 最后回退: OpenCV (无CRF控制，文件可能较大)
+            if not encode_success:
+                logger.warning("回退到OpenCV编码 (无CRF控制)")
+                encode_success = self._encode_video_with_opencv(
+                    frames, fps, temp_path
+                )
 
-                    logger.info(f"ffmpeg编码完成: {temp_path}")
-
-                except Exception as e:
-                    logger.error(f"ffmpeg编码失败: {e},回退到OpenCV")
-                    use_ffmpeg = False
-                finally:
-                    # 删除临时文件
-                    Path(temp_uncompressed).unlink(missing_ok=True)
-
-            if not use_ffmpeg:
-                # 回退到OpenCV编码器(无CRF控制,文件较大)
-                # 尝试多种编码器,按优先级排序
-                # 1. H264 (NVIDIA GPU加速) - 最优性能
-                # 2. mp4v (MP4容器默认编码) - 良好兼容性
-                # 3. X264 (开源H264) - 需要额外安装
-                # 4. avc1 (Apple H264) - macOS默认
-                fourcc_options = ['H264', 'mp4v', 'X264', 'avc1', 'H264']
-
-                writer = None
-                for fourcc_code in fourcc_options:
-                    try:
-                        fourcc = cv2.VideoWriter_fourcc(*fourcc_code)
-                        writer = cv2.VideoWriter(temp_path, fourcc, fps, (width, height))
-
-                        # 测试是否可以写入
-                        if writer.isOpened():
-                            logger.info(f"成功使用编码器: {fourcc_code} (注意:OpenCV编码器可能无法设置CRF,文件较大)")
-                            break
-                        else:
-                            writer.release()
-                            writer = None
-                    except Exception as e:
-                        logger.debug(f"编码器 {fourcc_code} 失败: {e}")
-                        if writer:
-                            writer.release()
-                            writer = None
-
-                # 如果所有编码器都失败,使用默认的mp4v
-                if writer is None or not writer.isOpened():
-                    logger.warning("所有指定编码器失败,使用默认编码器mp4v")
-                    fourcc = cv2.VideoWriter_fourcc(*'mp4v')
-                    writer = cv2.VideoWriter(temp_path, fourcc, fps, (width, height))
-
-                if not writer.isOpened():
-                    logger.error("无法创建VideoWriter")
-                    return None
-                try:
-                    for frame in frames:
-                        writer.write(frame)
-                finally:
-                    writer.release()
+            if not encode_success:
+                logger.error("所有编码方式都失败")
+                Path(temp_path).unlink(missing_ok=True)
+                return None
 
             # 上传到MinIO
             self._client.fput_object(
