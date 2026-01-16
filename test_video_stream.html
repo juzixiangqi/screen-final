@@ -1,0 +1,106 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <title>视频流测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background-color: #f0f0f0;
+        }
+        .container {
+            max-width: 1200px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+            box-shadow: 0 2px 4px rgba(0,0,0,0.1);
+        }
+        h1 {
+            color: #333;
+        }
+        .video-container {
+            margin: 20px 0;
+        }
+        img {
+            width: 100%;
+            max-width: 800px;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+        .status.success {
+            background-color: #d4edda;
+            color: #155724;
+        }
+        .status.error {
+            background-color: #f8d7da;
+            color: #721c24;
+        }
+        .stats {
+            margin-top: 20px;
+            padding: 15px;
+            background-color: #f8f9fa;
+            border-radius: 4px;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 视频流测试页面</h1>
+
+        <div class="video-container">
+            <h2>Channel 1 - 实时视频流</h2>
+            <img src="/api/channel/channel_1/video_feed" alt="Channel 1 Video Stream" id="video-feed"
+                 onerror="this.src='data:image/svg+xml,%3Csvg xmlns=%22http://www.w3.org/2000/svg%22 width=%22800%22 height=%22450%22%3E%3Crect width=%22800%22 height=%22450%22 fill=%22%23ccc%22/%3E%3Ctext x=%2250%25%22 y=%2250%25%22 font-size=%2230%22 text-anchor=%22middle%22 fill=%22%23333%22%3E视频流加载失败%3C/text%3E%3C/svg%3E'; document.getElementById('status').className='status error'; document.getElementById('status').textContent='❌ 视频流加载失败';">
+        </div>
+
+        <div id="status" class="status">⏳ 正在加载视频流...</div>
+
+        <div class="stats">
+            <h3>系统状态</h3>
+            <div id="stats-content">加载中...</div>
+        </div>
+    </div>
+
+    <script>
+        // 视频加载成功
+        document.getElementById('video-feed').onload = function() {
+            document.getElementById('status').className = 'status success';
+            document.getElementById('status').textContent = '✅ 视频流加载成功!';
+        };
+
+        // 定期更新统计信息
+        function updateStats() {
+            fetch('/api/monitor/stats')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.channels && data.channels.length > 0) {
+                        const channel = data.channels[0];
+                        const statsHtml = `
+                            <p><strong>通道ID:</strong> ${channel.channel_id}</p>
+                            <p><strong>运行状态:</strong> ${channel.is_running ? '✅ 运行中' : '❌ 已停止'}</p>
+                            <p><strong>总帧数:</strong> ${channel.frame_count}</p>
+                            <p><strong>FPS:</strong> ${channel.fps.toFixed(2)}</p>
+                            <p><strong>违规次数:</strong> ${channel.violation_count}</p>
+                            <p><strong>错误次数:</strong> ${channel.error_count}</p>
+                        `;
+                        document.getElementById('stats-content').innerHTML = statsHtml;
+                    }
+                })
+                .catch(error => {
+                    document.getElementById('stats-content').textContent = '获取统计信息失败: ' + error.message;
+                });
+        }
+
+        // 立即更新一次,然后每3秒更新
+        updateStats();
+        setInterval(updateStats, 3000);
+    </script>
+</body>
+</html>

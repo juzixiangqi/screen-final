@@ -6,9 +6,12 @@
 import logging
 import time
 import threading
-from typing import Optional, Dict, List, Any
+from typing import Optional, Dict, List, Any, TYPE_CHECKING
 from dataclasses import dataclass, field
 from datetime import datetime
+
+if TYPE_CHECKING:
+    from core.video_buffer import BufferManager
 
 logger = logging.getLogger(__name__)
 
@@ -24,6 +27,7 @@ class RecordingTask:
     violation_count: int = 0              # 违规次数
     created_time: datetime = field(default_factory=datetime.now)  # 创建时间
     is_active: bool = True                # 是否活跃（录制中）
+    output_path: Optional[str] = None     # 保存的视频文件路径（任务完成后设置）
     
     def extend_end_time(self, new_end_timestamp: float) -> None:
         """
@@ -93,20 +97,28 @@ class ViolationRecordingManager:
         'person_in_area': {'pre_seconds': 5.0, 'post_seconds': 5.0},
     }
     
-    def __init__(self):
-        """初始化违规录制管理器"""
+    def __init__(self, buffer_manager: Optional['BufferManager'] = None):
+        """
+        初始化违规录制管理器
+
+        Args:
+            buffer_manager: 视频缓冲管理器(用于保存视频)
+        """
         # 当前活跃的录制任务（按门ID索引）
         self._active_tasks: Dict[str, RecordingTask] = {}
-        
+
         # 已完成的录制任务（等待保存）
         self._pending_save_tasks: List[RecordingTask] = []
-        
+
         # 线程锁
         self._lock = threading.Lock()
-        
+
         # 任务ID计数器
         self._task_counter = 0
-        
+
+        # 视频缓冲管理器引用
+        self.buffer_manager = buffer_manager
+
         logger.info("违规录制管理器初始化完成")
     
     def _generate_task_id(self) -> str:
@@ -161,10 +173,16 @@ class ViolationRecordingManager:
                     # 任务已结束，标记为完成并准备保存
                     active_task.is_active = False
                     completed_task = active_task
+
+                    # 保存视频文件
+                    if self.buffer_manager:
+                        output_path = self._save_task_video(completed_task)
+                        completed_task.output_path = output_path
+
                     self._pending_save_tasks.append(completed_task)
                     logger.info(f"门{door_id}: 任务{completed_task.task_id}完成，"
                                f"包含{completed_task.violation_count}次违规")
-                    
+
                     # 创建新任务
                     new_task = self._create_new_task(door_id, violation_type, new_start, new_end)
                     self._active_tasks[door_id] = new_task
@@ -193,34 +211,100 @@ class ViolationRecordingManager:
     def check_and_complete_tasks(self, current_timestamp: float) -> List[RecordingTask]:
         """
         检查并完成已超时的任务
-        
-        应在每帧处理后调用，用于检测哪些任务已到达结束时间
-        
+
+        应在每帧处理后调用,用于检测哪些任务已到达结束时间
+        任务完成时会自动保存视频文件到本地
+
         Args:
             current_timestamp: 当前帧时间戳
-            
+
         Returns:
-            已完成需要保存的任务列表
+            已完成需要保存的任务列表(已包含output_path)
         """
         completed_tasks = []
-        
+
         with self._lock:
             for door_id, task in list(self._active_tasks.items()):
                 if task.is_active and current_timestamp > task.end_timestamp:
                     # 任务已结束
                     task.is_active = False
+
+                    # 保存视频文件
+                    if self.buffer_manager:
+                        output_path = self._save_task_video(task)
+                        task.output_path = output_path
+
                     completed_tasks.append(task)
                     logger.info(f"门{door_id}: 任务{task.task_id}时间窗口结束，"
                                f"包含{len(task.violation_types)}种类型，{task.violation_count}次违规")
                     # 从活跃任务中移除
                     del self._active_tasks[door_id]
-            
+
             # 同时取出待保存队列中的任务
             if self._pending_save_tasks:
+                for task in self._pending_save_tasks:
+                    # 保存视频文件
+                    if self.buffer_manager and not task.output_path:
+                        output_path = self._save_task_video(task)
+                        task.output_path = output_path
+
                 completed_tasks.extend(self._pending_save_tasks)
                 self._pending_save_tasks.clear()
-        
+
         return completed_tasks
+
+    def _save_task_video(self, task: RecordingTask) -> Optional[str]:
+        """
+        保存任务对应的视频文件
+
+        Args:
+            task: 录制任务
+
+        Returns:
+            保存的视频文件路径,失败返回None
+        """
+        if not self.buffer_manager:
+            logger.warning(f"任务{task.task_id}: 无BufferManager,无法保存视频")
+            return None
+
+        try:
+            # 从缓冲区获取时间范围内的帧
+            # 添加一点缓冲时间确保捕获所有相关帧
+            pre_buffer = 1.0
+            post_buffer = 1.0
+
+            frames = self.buffer_manager.get_frames_around_timestamp(
+                task.start_timestamp,
+                pre_seconds=pre_buffer,
+                post_seconds=(task.end_timestamp - task.start_timestamp + post_buffer)
+            )
+
+            if not frames:
+                logger.warning(f"任务{task.task_id}: 缓冲区中没有找到相关帧")
+                return None
+
+            logger.info(f"任务{task.task_id}: 从缓冲区获取到{len(frames)}帧")
+
+            # 保存视频文件
+            violation_type = task.get_primary_violation_type()
+            output_path = self.buffer_manager.save_violation_with_timestamp_async(
+                door_id=task.door_id,
+                violation_type=violation_type,
+                target_timestamp=task.start_timestamp,
+                pre_seconds=pre_buffer,
+                post_seconds=(task.end_timestamp - task.start_timestamp + post_buffer)
+            )
+
+            if output_path:
+                logger.info(f"✅ 任务{task.task_id}: 视频保存成功: {output_path}")
+            else:
+                logger.warning(f"任务{task.task_id}: 视频保存失败")
+
+            return output_path
+
+        except Exception as e:
+            logger.error(f"❌ 任务{task.task_id}: 保存视频时出错: {e}", exc_info=True)
+            return None
     
     def get_active_task(self, door_id: str) -> Optional[RecordingTask]:
         """

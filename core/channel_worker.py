@@ -218,7 +218,7 @@ class ChannelWorker(multiprocessing.Process):
 
             # 6. 初始化录制管理器
             logger.info(f"[6/7] 初始化录制管理器...")
-            self.recording_manager = ViolationRecordingManager()
+            self.recording_manager = ViolationRecordingManager(buffer_manager=self.buffer_manager)
             logger.info(f"✅ 录制管理器已初始化")
 
             # 7. 初始化帧率控制器和WebRTC组件
@@ -303,15 +303,34 @@ class ChannelWorker(multiprocessing.Process):
             tracked_objects = self.tracker.update(detections, frame)
 
             # 5. 违规检测
-            context = {
-                'door_id': self.channel_id,
-                'detections': detections,
-                'tracked_objects': tracked_objects,
-                'frame': frame,
-                'frame_timestamp': time.time()
-            }
+            # 为每个门构建context并检测违规
+            violations = []
+            for door_config in self.channel_config.doors:
+                door_id = door_config.door_id
+                door_area = (
+                    door_config.door_area.x1,
+                    door_config.door_area.y1,
+                    door_config.door_area.x2,
+                    door_config.door_area.y2
+                ) if door_config.door_area else None
 
-            violations = self.violation_detector.check_violations(context)
+                if not door_area:
+                    continue
+
+                context = {
+                    'door_id': door_id,
+                    'channel_id': self.channel_id,
+                    'detections': detections,
+                    'tracked_objects': tracked_objects,
+                    'door_area': door_area,
+                    'warning_light_area': None,  # 暂不支持
+                    'frame': frame,
+                    'frame_timestamp': time.time()
+                }
+
+                # 检测违规
+                door_violations = self.violation_detector.check_violations(context)
+                violations.extend(door_violations)
 
             # 6. 处理违规事件
             if violations:
@@ -329,26 +348,44 @@ class ChannelWorker(multiprocessing.Process):
                         )
 
                         if completed_task:
-                            # 获取视频帧并通过IPC发送到主进程
-                            if self.buffer_manager:
-                                frames_data = self.buffer_manager.get_frames_around_timestamp(
-                                    (completed_task.start_timestamp + completed_task.end_timestamp) / 2,
-                                    pre_seconds=5.0,
-                                    post_seconds=5.0
-                                )
+                            logger.info(f"违规录制任务完成: {completed_task.task_id}, 包含{len(completed_task.violation_types)}次违规")
+                            logger.info(f"违规视频已保存到本地: {completed_task.output_path}")
 
-                                if frames_data:
-                                    # 提取帧(去掉时间戳)
-                                    frames = [frame for frame, _ in frames_data]
+                            # 方案: 不通过IPC传递视频帧,而是直接通知主进程文件路径
+                            # 主进程会从文件路径读取视频并上传
+                            try:
+                                import os
+                                # 等待异步保存完成(最多等待5秒)
+                                max_wait = 5.0
+                                wait_interval = 0.1
+                                waited = 0.0
+                                while waited < max_wait:
+                                    if os.path.exists(completed_task.output_path):
+                                        break
+                                    import time as t
+                                    t.sleep(wait_interval)
+                                    waited += wait_interval
 
-                                    # 通过IPC发送违规事件
-                                    self.ipc.report_violation_event(
-                                        door_id=self.channel_id,
-                                        violation_type=completed_task.get_primary_violation_type(),
-                                        frames=frames,
-                                        fps=self.video_input.get_fps() or 30.0,
-                                        timestamp=completed_task.start_timestamp
-                                    )
+                                if os.path.exists(completed_task.output_path):
+                                    # 通过IPC发送违规事件(只包含元数据,不包含帧)
+                                    self.ipc.status_queue.put({
+                                        'type': 'violation_event_file',
+                                        'channel_id': self.channel_id,
+                                        'timestamp': time.time(),
+                                        'data': {
+                                            'door_id': self.channel_id,
+                                            'violation_type': completed_task.get_primary_violation_type(),
+                                            'video_path': completed_task.output_path,  # 新增: 视频文件路径
+                                            'fps': self.video_input.get_fps() or 30.0,
+                                            'event_timestamp': completed_task.start_timestamp,
+                                            'violation_count': len(completed_task.violation_types)
+                                        }
+                                    }, block=False)
+                                    logger.info(f"✅ 违规事件已通知主进程(文件路径方式): {completed_task.output_path}")
+                                else:
+                                    logger.error(f"❌ 违规视频文件不存在(等待{waited:.1f}秒后超时): {completed_task.output_path}")
+                            except Exception as e:
+                                logger.error(f"❌ 发送违规事件失败: {e}", exc_info=True)
 
             # 7. 添加帧到缓冲区
             if self.buffer_manager:

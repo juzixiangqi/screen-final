@@ -328,14 +328,27 @@ class MultiProcessManager:
                 # 从所有IPC队列获取状态报告
                 for channel_id, ipc in self.ipc_handlers.items():
                     # 非阻塞获取所有待处理消息
+                    msg_count = 0
                     while True:
-                        report = ipc.get_status_report(timeout=0.001)
+                        try:
+                            report = ipc.get_status_report(timeout=0.001)
+                        except Empty:
+                            break
+
                         if report is None:
                             break
 
-                        logger.debug(f"主进程收到状态报告: {channel_id}, 类型: {report.get('type')}")
+                        msg_count += 1
+                        msg_type = report.get('type')
+
+                        # 🔴 重要: 确保打印所有消息类型,不要使用logger.debug
+                        logger.info(f"📨 主进程收到消息: {msg_type} from {channel_id}")
+
                         # 处理状态报告
                         self._process_status_report(report)
+
+                    if msg_count > 0:
+                        logger.info(f"从 {channel_id} 收到 {msg_count} 条消息")
 
                 # 休眠0.1秒
                 time.sleep(0.1)
@@ -392,6 +405,71 @@ class MultiProcessManager:
 
                 # 交给存储管理器处理
                 self.storage_manager.handle_violation_event(event_data)
+
+        elif msg_type == 'violation_event_file':
+            # 处理违规事件(文件路径方式)
+            logger.info(f"收到违规事件(文件路径): {channel_id}")
+            if self.storage_manager:
+                event_data = report['data']
+                video_path = event_data.get('video_path')
+
+                logger.info(f"违规视频路径: {video_path}")
+
+                # 等待文件保存完成(异步保存可能需要几秒钟)
+                import os
+                import time
+                max_wait = 10.0  # 最多等待10秒
+                wait_interval = 0.5
+                waited = 0.0
+                file_ready = False
+
+                while waited < max_wait:
+                    if os.path.exists(video_path):
+                        # 文件存在,但需要确保写入完成
+                        # 检查文件大小是否稳定(连续两次检查大小不变)
+                        try:
+                            size1 = os.path.getsize(video_path)
+                            time.sleep(0.5)
+                            if os.path.exists(video_path):
+                                size2 = os.path.getsize(video_path)
+                                if size1 == size2 and size2 > 0:
+                                    # 文件大小稳定且大于0,说明写入完成
+                                    file_ready = True
+                                    logger.info(f"✅ 文件准备就绪(等待{waited:.1f}秒): {video_path} ({size2/1024/1024:.2f}MB)")
+                                    break
+                        except:
+                            pass
+                    time.sleep(wait_interval)
+                    waited += wait_interval
+
+                if not file_ready or not os.path.exists(video_path):
+                    logger.error(f"❌ 违规视频文件未就绪(等待{waited:.1f}秒后超时): {video_path}")
+                    return
+
+                # 读取视频文件
+                import cv2
+                cap = cv2.VideoCapture(video_path)
+                if not cap.isOpened():
+                    logger.error(f"❌ 无法打开违规视频文件: {video_path}")
+                    return
+
+                frames = []
+                while True:
+                    ret, frame = cap.read()
+                    if not ret:
+                        break
+                    frames.append(frame)
+                cap.release()
+
+                logger.info(f"✅ 从文件读取到 {len(frames)} 帧")
+
+                # 更新事件数据
+                event_data['channel_id'] = channel_id
+                event_data['frames'] = frames
+
+                # 交给存储管理器处理
+                self.storage_manager.handle_violation_event(event_data)
+                logger.info(f"✅ 违规事件已提交到存储管理器")
 
     def stop_all_workers(self):
         """停止所有Worker进程"""

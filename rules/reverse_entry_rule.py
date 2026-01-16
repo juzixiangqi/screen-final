@@ -297,14 +297,29 @@ class ReverseEntryRule(BaseViolationRule):
 
             if person_state == PersonState.OUTGOING:
                 # 人员状态为"出"，检查是否成功出门
-                # 出门成功判定：人员检测框底部Y > 门底部Y
+                # 出门成功判定：人员检测框底部Y > 门底部Y (人员已经走到门外)
+                # 或者：人员检测框底部Y < 门底部Y 但人员已经离开了门区域(重叠度<0.5)
+                overlap_ratio = self._calculate_overlap_ratio(detection.bbox, door_area)
+
                 if person_bottom > door_bottom:
-                    # 出门成功，检查门状态
+                    # 人员已经走到门外(底部超过门底部)
                     if current_door_mode == DoorMode.ENTRY:
                         # 门是入口门，但人员从里面出去 → 违规
                         violation_detected = True
-                        violation_description = f"人员{track_id}从入口门逆向出门"
-                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门)")
+                        violation_description = f"人员{track_id}从入口门逆向出门(已出门外)"
+                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, person_bottom={person_bottom}, door_bottom={door_bottom})")
+                    else:
+                        # 门是出口门，符合预期
+                        logger.debug(f"人员{track_id}正常从出口门出门")
+                        # 标记此人员已处理完毕
+                        self._violated_persons.add(track_id)
+                elif overlap_ratio < 0.3:
+                    # 人员几乎完全离开门区域(重叠度<30%),也判定为出门成功
+                    if current_door_mode == DoorMode.ENTRY:
+                        # 门是入口门，但人员从里面出去 → 违规
+                        violation_detected = True
+                        violation_description = f"人员{track_id}从入口门逆向出门(已离门区域)"
+                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, overlap_ratio={overlap_ratio:.2f})")
                     else:
                         # 门是出口门，符合预期
                         logger.debug(f"人员{track_id}正常从出口门出门")

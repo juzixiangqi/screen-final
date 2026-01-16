@@ -1,0 +1,216 @@
+<!DOCTYPE html>
+<html>
+<head>
+    <meta charset="UTF-8">
+    <title>简单视频流测试</title>
+    <style>
+        body {
+            font-family: Arial, sans-serif;
+            padding: 20px;
+            background: #f0f0f0;
+        }
+        .container {
+            max-width: 1000px;
+            margin: 0 auto;
+            background: white;
+            padding: 20px;
+            border-radius: 8px;
+        }
+        h1 {
+            color: #333;
+        }
+        .video-box {
+            margin: 20px 0;
+            border: 2px solid #ddd;
+            border-radius: 4px;
+            padding: 10px;
+            background: #000;
+        }
+        img {
+            width: 100%;
+            max-width: 800px;
+            display: block;
+            margin: 0 auto;
+        }
+        .info {
+            margin: 20px 0;
+            padding: 15px;
+            background: #f8f9fa;
+            border-radius: 4px;
+        }
+        .status {
+            padding: 10px;
+            margin: 10px 0;
+            border-radius: 4px;
+            font-weight: bold;
+        }
+        .status.success {
+            background: #d4edda;
+            color: #155724;
+        }
+        .status.error {
+            background: #f8d7da;
+            color: #721c24;
+        }
+        .status.loading {
+            background: #fff3cd;
+            color: #856404;
+        }
+        button {
+            padding: 10px 20px;
+            background: #007bff;
+            color: white;
+            border: none;
+            border-radius: 4px;
+            cursor: pointer;
+            margin: 5px;
+        }
+        button:hover {
+            background: #0056b3;
+        }
+    </style>
+</head>
+<body>
+    <div class="container">
+        <h1>🎥 简单视频流测试页面</h1>
+
+        <div>
+            <button onclick="loadVideo()">加载视频流</button>
+            <button onclick="reloadVideo()">重新加载</button>
+            <button onclick="checkStats()">检查状态</button>
+        </div>
+
+        <div id="status" class="status loading">⏳ 等待加载视频流...</div>
+
+        <div class="video-box">
+            <img id="video-stream" src="" alt="视频流" style="display: none;">
+            <div id="placeholder" style="color: #fff; text-align: center; padding: 50px;">
+                点击"加载视频流"按钮开始播放
+            </div>
+        </div>
+
+        <div class="info">
+            <h3>视频流URL</h3>
+            <p><code>/api/channel/channel_1/video_feed</code></p>
+            <p><strong>完整URL:</strong> <code id="full-url"></code></p>
+        </div>
+
+        <div class="info">
+            <h3>系统状态</h3>
+            <div id="stats">点击"检查状态"按钮获取系统信息</div>
+        </div>
+
+        <div class="info">
+            <h3>调试信息</h3>
+            <div id="debug"></div>
+        </div>
+    </div>
+
+    <script>
+        const VIDEO_URL = '/api/channel/channel_1/video_feed';
+        const videoImg = document.getElementById('video-stream');
+        const placeholder = document.getElementById('placeholder');
+        const statusDiv = document.getElementById('status');
+        const fullUrlSpan = document.getElementById('full-url');
+        const statsDiv = document.getElementById('stats');
+        const debugDiv = document.getElementById('debug');
+
+        // 设置完整URL
+        fullUrlSpan.textContent = window.location.origin + VIDEO_URL;
+
+        let frameCount = 0;
+        let lastErrorTime = 0;
+
+        function addDebug(message) {
+            const time = new Date().toLocaleTimeString();
+            debugDiv.innerHTML = `[${time}] ${message}<br>` + debugDiv.innerHTML;
+        }
+
+        function loadVideo() {
+            addDebug('开始加载视频流...');
+            statusDiv.className = 'status loading';
+            statusDiv.textContent = '⏳ 正在加载视频流...';
+
+            // 设置img src
+            videoImg.src = VIDEO_URL;
+            videoImg.style.display = 'block';
+            placeholder.style.display = 'none';
+
+            addDebug(`设置img src: ${VIDEO_URL}`);
+        }
+
+        function reloadVideo() {
+            addDebug('重新加载视频流...');
+            const currentSrc = videoImg.src;
+            videoImg.src = '';
+            setTimeout(() => {
+                videoImg.src = currentSrc + '?t=' + Date.now();
+                addDebug(`使用时间戳重新加载: ${VIDEO_URL}?t=${Date.now()}`);
+            }, 100);
+        }
+
+        function checkStats() {
+            addDebug('获取系统状态...');
+            statsDiv.textContent = '加载中...';
+
+            fetch('/api/monitor/stats')
+                .then(response => response.json())
+                .then(data => {
+                    if (data.channels && data.channels.length > 0) {
+                        const ch = data.channels[0];
+                        statsDiv.innerHTML = `
+                            <p><strong>通道ID:</strong> ${ch.channel_id}</p>
+                            <p><strong>运行状态:</strong> ${ch.is_running ? '✅ 运行中' : '❌ 已停止'}</p>
+                            <p><strong>总帧数:</strong> ${ch.frame_count}</p>
+                            <p><strong>FPS:</strong> ${ch.fps.toFixed(2)}</p>
+                            <p><strong>违规次数:</strong> ${ch.violation_count}</p>
+                            <p><strong>错误次数:</strong> ${ch.error_count}</p>
+                        `;
+                        addDebug(`系统状态: 运行中, 帧数=${ch.frame_count}, FPS=${ch.fps.toFixed(2)}`);
+                    } else {
+                        statsDiv.textContent = '无通道数据';
+                        addDebug('警告: 无通道数据');
+                    }
+                })
+                .catch(error => {
+                    statsDiv.textContent = '获取失败: ' + error.message;
+                    addDebug(`获取状态失败: ${error.message}`);
+                });
+        }
+
+        // 监听图片加载事件
+        videoImg.onload = function() {
+            frameCount++;
+            statusDiv.className = 'status success';
+            statusDiv.textContent = `✅ 视频流播放中! (已接收 ${frameCount} 帧)`;
+            addDebug(`✅ 图片加载成功, 第 ${frameCount} 帧`);
+
+            // 5秒后如果还在加载,移除成功消息
+            setTimeout(() => {
+                if (frameCount > 1) {
+                    statusDiv.textContent = `✅ 视频流正常播放 (已接收 ${frameCount} 帧)`;
+                }
+            }, 5000);
+        };
+
+        videoImg.onerror = function() {
+            const now = Date.now();
+            if (now - lastErrorTime > 1000) {  // 限制错误日志频率
+                lastErrorTime = now;
+                statusDiv.className = 'status error';
+                statusDiv.textContent = '❌ 视频流加载失败';
+                addDebug('❌ 图片加载失败');
+            }
+        };
+
+        // 定期检查状态
+        setInterval(checkStats, 5000);
+
+        // 页面加载时自动加载视频
+        window.addEventListener('load', function() {
+            addDebug('页面加载完成');
+            setTimeout(loadVideo, 1000);
+        });
+    </script>
+</body>
+</html>

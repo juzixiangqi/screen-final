@@ -276,24 +276,24 @@ class VideoSaver:
             logger.error(f"保存违规视频失败: {e}")
             return None
     
-    def save_violation_video_async(self, frames: list, door_id: str, 
+    def save_violation_video_async(self, frames: list, door_id: str,
                                    violation_type: str, fps: float = 30.0) -> Optional[str]:
         """
-        异步保存违规视频，返回预生成的文件名
-        
+        异步保存违规视频，返回预生成的完整文件路径
+
         Args:
             frames: 帧列表
             door_id: 门编号
             violation_type: 违规类型
             fps: 视频帧率
-            
+
         Returns:
-            预生成的文件名（不包含路径）
+            完整文件路径(包含路径)
         """
         if not frames:
             logger.warning("没有帧可保存")
             return None
-        
+
         # 预生成文件名
         violation_prefix_map = {
             'multi_person': 'MP',
@@ -306,15 +306,15 @@ class VideoSaver:
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
         filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
         filepath = os.path.join(self.output_path, filename)
-        
+
         def save_thread():
             try:
                 import imageio.v3 as iio
-                
+
                 # 使用 imageio + ffmpeg 保存 H.264 编码视频
                 # OpenCV 的帧是 BGR 格式，需要转换为 RGB
                 rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
-                
+
                 iio.imwrite(
                     filepath,
                     rgb_frames,
@@ -322,20 +322,20 @@ class VideoSaver:
                     codec='libx264',
                     plugin='pyav'
                 )
-                
+
                 logger.info(f"违规视频已保存(H.264): {filepath}")
-                
+
                 # 触发AI分析
                 if self.enable_ai_analysis:
                     self._submit_for_analysis(filepath, violation_type)
-                    
+
             except Exception as e:
                 logger.error(f"异步保存违规视频失败: {e}")
-        
+
         thread = threading.Thread(target=save_thread, daemon=True)
         thread.start()
-        
-        return filename  # 返回文件名（不包含路径）
+
+        return filepath  # ✅ 返回完整文件路径
     
     def _submit_for_analysis(self, video_path: str, violation_type: str) -> None:
         """
