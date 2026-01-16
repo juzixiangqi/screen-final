@@ -37,7 +37,7 @@ class DoorConfig(BaseModel):
     door_id: str = Field(..., description="门编号")
     door_name: str = Field(default="", description="门名称")
     door_area: DetectionArea = Field(..., description="门区域坐标")
-    warning_light_area: DetectionArea = Field(..., description="警示灯区域坐标")
+    warning_light_area: Optional[DetectionArea] = Field(None, description="警示灯区域坐标（可选）")
 
 
 class VideoSourceConfig(BaseModel):

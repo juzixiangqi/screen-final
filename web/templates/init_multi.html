@@ -426,6 +426,29 @@
                             检测蹲下等违规动作
                         </div>
                     </div>
+                    <div class="rule-item" data-rule="reverse_entry">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-reverse-entry" style="width: auto;" onchange="toggleReverseEntryParams()">
+                            <label for="rule-reverse-entry" style="margin: 0;">逆向闯入违规</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测人员是否通过与门状态相反的方向进出(需要门区域配置)
+                        </div>
+                        <div id="reverse-entry-params" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">门状态切换防抖帧数:</label>
+                                    <input type="number" id="reverse-entry-debounce" value="3" min="1" max="10" style="font-size: 12px; padding: 4px;">
+                                    <small style="color: #999; font-size: 11px;">连续多少帧检测到door_out才切换门状态</small>
+                                </div>
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">人员初始状态重叠阈值:</label>
+                                    <input type="number" id="reverse-entry-overlap" value="0.9" min="0.5" max="1.0" step="0.05" style="font-size: 12px; padding: 4px;">
+                                    <small style="color: #999; font-size: 11px;">与门区域重叠度≥此值为"出",&lt;此值为"入"</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
                 </div>
             </div>
 
@@ -453,9 +476,9 @@
 
         <!-- 步骤3: 区域标注 -->
         <div class="step" id="step3" style="display: none;">
-            <div class="step-title">步骤 3: 标注检测区域</div>
+            <div class="step-title">步骤 3: 标注检测区域和门区域</div>
             <div class="instruction">
-                💡 为每个启用的通道标注YOLO检测区域。点击"加载视频帧"按钮后,在图像上拖拽鼠标框选区域。
+                💡 为每个启用的通道标注YOLO检测区域和门区域。<strong>多人通行违规、逆向闯入违规等规则需要配置门区域</strong>。
             </div>
 
             <div class="tabs">
@@ -472,8 +495,14 @@
 
                 <div style="margin: 20px 0;">
                     <button onclick="loadChannelFrame()" id="load-frame-btn">📹 加载视频帧</button>
-                    <button onclick="clearAnnotation()" style="background-color: #faad14;">🗑️ 清除标注</button>
-                    <button onclick="confirmAnnotation()" class="btn-success" id="confirm-annotation-btn" disabled>✅ 确认标注</button>
+                    <button onclick="setAnnotationType('detection_area')" id="btn-detection-area" class="btn-success" style="background-color: #52c41a;">🎯 标注检测区域</button>
+                    <button onclick="addDoor()" id="btn-add-door" style="background-color: #1890ff;">➕ 添加门区域</button>
+                    <button onclick="clearAnnotation()" style="background-color: #faad14;">🗑️ 清除当前标注</button>
+                </div>
+
+                <!-- 标注类型提示 -->
+                <div id="annotation-type-hint" style="padding: 10px; background: #e6f7ff; border-left: 4px solid #1890ff; margin: 10px 0; border-radius: 4px;">
+                    <strong>当前标注模式:</strong> <span id="current-mode-text">检测区域</span>
                 </div>
 
                 <div class="canvas-container" id="canvas-container" style="display: none;">
@@ -482,6 +511,9 @@
 
                 <div class="annotation-list" id="current-channel-annotations">
                     <!-- 当前通道的标注列表 -->
+                    <h4 style="margin-top: 20px;">已标注区域</h4>
+                    <div id="detection-area-display"></div>
+                    <div id="doors-area-display"></div>
                 </div>
             </div>
 
@@ -535,13 +567,16 @@
                 <div style="font-size: 64px; margin-bottom: 20px;">🎉</div>
                 <p style="font-size: 18px;">多通道系统配置已成功保存!</p>
                 <p>配置文件: <strong>config_multi.json</strong></p>
+                <p style="color: #52c41a; margin-top: 10px;">
+                    <span id="countdown">3</span> 秒后自动跳转到监控页面...
+                </p>
                 <button onclick="goToMonitor()" class="btn-success" style="font-size: 16px; padding: 15px 30px;">
-                    进入监控页面
+                    立即进入监控页面
                 </button>
             </div>
         </div>
     </div>
 
-    <script src="/static/js/init_multi.js"></script>
+    <script src="/static/js/init_multi.js?v=3"></script>
 </body>
 </html>

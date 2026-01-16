@@ -610,6 +610,14 @@ async def save_multi_config(request: Request):
 
         config_data = await request.json()
 
+        # 调试日志：检查门配置
+        if 'channels' in config_data:
+            for idx, channel in enumerate(config_data['channels']):
+                if 'doors' in channel:
+                    for door_idx, door in enumerate(channel['doors']):
+                        logger.info(f"Channel {idx} Door {door_idx}: door_id={door.get('door_id')}, "
+                                  f"has_warning_light_area={'warning_light_area' in door}")
+
         # 创建配置对象
         config = MultiChannelSystemConfig(**config_data)
 

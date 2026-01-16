@@ -9,6 +9,8 @@ let canvas, ctx;
 let isDrawing = false;
 let startX, startY;
 let currentImage = null;
+let currentAnnotationType = 'detection_area'; // 当前标注类型: detection_area 或 door_area
+let currentDoorIndex = -1; // 当前正在标注的门索引
 
 // 初始化
 document.addEventListener('DOMContentLoaded', function() {
@@ -34,7 +36,7 @@ function initializeChannels() {
         });
         channelAnnotations[channels[i].channel_id] = {
             detection_area: null,
-            doors: []
+            doors: []  // 门区域列表
         };
     }
 }
@@ -171,6 +173,8 @@ function goToStep(step) {
 
     // 步骤4特殊处理
     if (step === 4) {
+        // 同步标注数据到channels数组
+        syncAnnotationsToChannels();
         generateSummary();
     }
 
@@ -227,6 +231,8 @@ function initializeAnnotationStep() {
 
     if (enabledChannels.length > 0) {
         currentChannelIndex = 0;
+        currentAnnotationType = 'detection_area';  // 重置为检测区域
+        currentDoorIndex = -1;
         loadChannelAnnotations();
     }
 
@@ -240,6 +246,49 @@ function initializeAnnotationStep() {
     canvas.addEventListener('mouseup', stopDrawing);
 }
 
+// 设置标注类型
+function setAnnotationType(type) {
+    currentAnnotationType = type;
+    currentDoorIndex = -1;
+
+    // 更新按钮状态
+    document.getElementById('btn-detection-area').style.backgroundColor = type === 'detection_area' ? '#52c41a' : '#1890ff';
+    document.getElementById('btn-add-door').style.backgroundColor = type === 'detection_area' ? '#1890ff' : '#52c41a';
+
+    // 更新提示文本
+    const modeText = document.getElementById('current-mode-text');
+    if (type === 'detection_area') {
+        modeText.textContent = '检测区域';
+    } else {
+        modeText.textContent = '门区域';
+    }
+
+    loadChannelAnnotations();
+}
+
+// 添加门区域
+function addDoor() {
+    const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
+    const annotations = channelAnnotations[channel.channel_id];
+
+    // 生成门ID
+    const doorIndex = annotations.doors.length;
+    const doorId = `door_${doorIndex + 1}`;
+
+    // 添加新门
+    annotations.doors.push({
+        door_id: doorId,
+        door_name: `门${doorIndex + 1}`,
+        door_area: null
+    });
+
+    // 切换到该门的标注模式
+    setAnnotationType('door_area');
+    currentDoorIndex = doorIndex;
+
+    loadChannelAnnotations();
+}
+
 // 切换通道
 function switchChannel() {
     const selector = document.getElementById('channel-selector');
@@ -251,6 +300,9 @@ function switchChannel() {
 function loadChannelAnnotations() {
     const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
     const annotations = channelAnnotations[channel.channel_id];
+
+    // 重绘Canvas上的所有标注
+    redrawAnnotations();
 
     // 更新标注列表显示
     updateAnnotationList(annotations);
@@ -364,16 +416,28 @@ function stopDrawing(e) {
 
     // 保存标注
     const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
-    channelAnnotations[channel.channel_id].detection_area = {
-        x1: x1,
-        y1: y1,
-        x2: x2,
-        y2: y2
-    };
+    const annotations = channelAnnotations[channel.channel_id];
+
+    if (currentAnnotationType === 'detection_area') {
+        // 保存检测区域
+        annotations.detection_area = {
+            x1: x1,
+            y1: y1,
+            x2: x2,
+            y2: y2
+        };
+    } else if (currentAnnotationType === 'door_area' && currentDoorIndex >= 0) {
+        // 保存门区域
+        annotations.doors[currentDoorIndex].door_area = {
+            x1: x1,
+            y1: y1,
+            x2: x2,
+            y2: y2
+        };
+    }
 
     redrawAnnotations();
-    updateAnnotationList(channelAnnotations[channel.channel_id]);
-    document.getElementById('confirm-annotation-btn').disabled = false;
+    updateAnnotationList(annotations);
 }
 
 // 重绘所有标注
@@ -384,14 +448,13 @@ function redrawAnnotations() {
     ctx.clearRect(0, 0, canvas.width, canvas.height);
     ctx.drawImage(currentImage, 0, 0, canvas.width, canvas.height);
 
-    // 绘制检测区域
     const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
     const annotations = channelAnnotations[channel.channel_id];
+    const scale = canvas.width / currentImage.width;
 
+    // 绘制检测区域(绿色)
     if (annotations.detection_area) {
         const area = annotations.detection_area;
-        const scale = canvas.width / currentImage.width;
-
         ctx.strokeStyle = '#52c41a';
         ctx.lineWidth = 3;
         ctx.strokeRect(
@@ -401,64 +464,188 @@ function redrawAnnotations() {
             (area.y2 - area.y1) * scale
         );
 
-        // 添加标签
         ctx.fillStyle = '#52c41a';
-        ctx.font = '16px Arial';
+        ctx.font = 'bold 16px Arial';
         ctx.fillText('检测区域', area.x1 * scale, area.y1 * scale - 10);
     }
+
+    // 绘制所有门区域(蓝色)
+    annotations.doors.forEach((door, index) => {
+        if (door.door_area) {
+            const area = door.door_area;
+
+            // 当前正在标注的门用不同颜色
+            if (currentAnnotationType === 'door_area' && currentDoorIndex === index) {
+                ctx.strokeStyle = '#ff4d4f';  // 红色 - 当前标注
+                ctx.lineWidth = 4;
+            } else {
+                ctx.strokeStyle = '#1890ff';  // 蓝色 - 已标注
+                ctx.lineWidth = 3;
+            }
+
+            ctx.strokeRect(
+                area.x1 * scale,
+                area.y1 * scale,
+                (area.x2 - area.x1) * scale,
+                (area.y2 - area.y1) * scale
+            );
+
+            ctx.fillStyle = currentAnnotationType === 'door_area' && currentDoorIndex === index ? '#ff4d4f' : '#1890ff';
+            ctx.font = 'bold 16px Arial';
+            ctx.fillText(`${door.door_name} (${door.door_id})`, area.x1 * scale, area.y1 * scale - 10);
+        }
+    });
 }
 
 // 更新标注列表
 function updateAnnotationList(annotations) {
-    const listContainer = document.getElementById('current-channel-annotations');
-    listContainer.innerHTML = '';
+    const detectionDisplay = document.getElementById('detection-area-display');
+    const doorsDisplay = document.getElementById('doors-area-display');
 
+    // 显示检测区域
     if (annotations.detection_area) {
         const area = annotations.detection_area;
-        const item = document.createElement('div');
-        item.className = 'annotation-item';
-        item.innerHTML = `
-            <div>
-                <strong>检测区域:</strong> (${area.x1}, ${area.y1}) -> (${area.x2}, ${area.y2})
+        detectionDisplay.innerHTML = `
+            <div class="annotation-item">
+                <div>
+                    <strong>🎯 检测区域:</strong> (${area.x1}, ${area.y1}) -> (${area.x2}, ${area.y2})
+                </div>
+                <span class="badge badge-success">已标注</span>
             </div>
-            <span class="badge badge-success">已标注</span>
         `;
-        listContainer.appendChild(item);
     } else {
-        listContainer.innerHTML = '<p style="color: #999;">暂无标注</p>';
+        detectionDisplay.innerHTML = '<p style="color: #999;">暂无检测区域标注</p>';
     }
+
+    // 显示门区域列表
+    if (annotations.doors.length > 0) {
+        let doorsHtml = '<h5 style="margin-top: 15px;">门区域列表</h5>';
+        annotations.doors.forEach((door, index) => {
+            const isCurrent = currentAnnotationType === 'door_area' && currentDoorIndex === index;
+            if (door.door_area) {
+                const area = door.door_area;
+                doorsHtml += `
+                    <div class="annotation-item" style="${isCurrent ? 'border-color: #ff4d4f; background: #fff1f0;' : ''}">
+                        <div>
+                            <strong>🚪 ${door.door_name} (${door.door_id}):</strong> (${area.x1}, ${area.y1}) -> (${area.x2}, ${area.y2})
+                            ${isCurrent ? '<span style="color: #ff4d4f; margin-left: 10px;">(当前标注)</span>' : ''}
+                        </div>
+                        <div>
+                            <span class="badge badge-success">已标注</span>
+                            <button onclick="editDoor(${index})" style="margin-left: 10px; padding: 4px 8px; font-size: 12px;">编辑</button>
+                            <button onclick="deleteDoor(${index})" style="margin-left: 5px; padding: 4px 8px; font-size: 12px; background-color: #ff4d4f;">删除</button>
+                        </div>
+                    </div>
+                `;
+            } else {
+                doorsHtml += `
+                    <div class="annotation-item" style="${isCurrent ? 'border-color: #ff4d4f; background: #fff1f0;' : ''}">
+                        <div>
+                            <strong>🚪 ${door.door_name} (${door.door_id}):</strong> 未标注
+                            ${isCurrent ? '<span style="color: #ff4d4f; margin-left: 10px;">(当前标注)</span>' : ''}
+                        </div>
+                        <div>
+                            <span class="badge badge-error">未标注</span>
+                            <button onclick="editDoor(${index})" style="margin-left: 10px; padding: 4px 8px; font-size: 12px;">开始标注</button>
+                            <button onclick="deleteDoor(${index})" style="margin-left: 5px; padding: 4px 8px; font-size: 12px; background-color: #ff4d4f;">删除</button>
+                        </div>
+                    </div>
+                `;
+            }
+        });
+        doorsDisplay.innerHTML = doorsHtml;
+    } else {
+        doorsDisplay.innerHTML = '<p style="color: #999;">暂无门区域,点击"添加门区域"按钮添加</p>';
+    }
+}
+
+// 编辑门区域
+function editDoor(doorIndex) {
+    setAnnotationType('door_area');
+    currentDoorIndex = doorIndex;
+    loadChannelAnnotations();
+}
+
+// 删除门区域
+function deleteDoor(doorIndex) {
+    if (!confirm('确定要删除这个门区域吗?')) {
+        return;
+    }
+
+    const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
+    const annotations = channelAnnotations[channel.channel_id];
+
+    annotations.doors.splice(doorIndex, 1);
+
+    // 如果删除的是当前门,重置索引
+    if (currentDoorIndex === doorIndex) {
+        currentDoorIndex = -1;
+        setAnnotationType('detection_area');
+    } else if (currentDoorIndex > doorIndex) {
+        currentDoorIndex--;
+    }
+
+    loadChannelAnnotations();
 }
 
 // 清除标注
 function clearAnnotation() {
     const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
-    channelAnnotations[channel.channel_id].detection_area = null;
+    const annotations = channelAnnotations[channel.channel_id];
+
+    if (currentAnnotationType === 'detection_area') {
+        annotations.detection_area = null;
+    } else if (currentAnnotationType === 'door_area' && currentDoorIndex >= 0) {
+        annotations.doors[currentDoorIndex].door_area = null;
+    }
 
     redrawAnnotations();
-    updateAnnotationList(channelAnnotations[channel.channel_id]);
-    document.getElementById('confirm-annotation-btn').disabled = true;
+    updateAnnotationList(annotations);
 }
 
-// 确认标注
+// 同步标注数据到channels数组
+function syncAnnotationsToChannels() {
+    channels.forEach(channel => {
+        if (!channel.enabled) return;
+
+        const annotations = channelAnnotations[channel.channel_id];
+        if (annotations) {
+            // 同步检测区域
+            channel.detection_area = annotations.detection_area ? {...annotations.detection_area} : null;
+
+            // 同步门区域，不包含warning_light_area（可选字段）
+            channel.doors = annotations.doors.map(door => ({
+                door_id: door.door_id,
+                door_name: door.door_name,
+                door_area: door.door_area ? {...door.door_area} : null
+            }));
+        }
+    });
+}
+
+// 确认标注(已废弃,改为自动保存)
 function confirmAnnotation() {
     const channel = channels.filter(ch => ch.enabled)[currentChannelIndex];
     const annotations = channelAnnotations[channel.channel_id];
 
-    if (!annotations.detection_area) {
-        alert('请先标注检测区域');
-        return;
-    }
+    // 自动保存到通道配置
+    channel.detection_area = annotations.detection_area ? {...annotations.detection_area} : null;
+    channel.doors = annotations.doors.map(door => ({
+        door_id: door.door_id,
+        door_name: door.door_name,
+        door_area: door.door_area ? {...door.door_area} : null
+        // warning_light_area 是可选字段，不设置时后端会使用None
+    }));
 
-    // 保存到通道配置
-    channel.detection_area = {...annotations.detection_area};
-
-    alert(`通道 ${channel.channel_id} 的检测区域已确认`);
+    alert(`通道 ${channel.channel_id} 的标注已保存`);
 
     // 自动切换到下一个通道
     const enabledChannels = channels.filter(ch => ch.enabled);
     if (currentChannelIndex < enabledChannels.length - 1) {
         currentChannelIndex++;
         document.getElementById('channel-selector').value = currentChannelIndex;
+        currentAnnotationType = 'detection_area';
+        currentDoorIndex = -1;
         loadChannelAnnotations();
     } else {
         alert('所有通道已标注完成!');
@@ -534,6 +721,26 @@ async function saveConfiguration() {
             parameters: {duration_seconds: 3}
         });
     }
+    if (document.getElementById('rule-reverse-entry').checked) {
+        violationRules.push({
+            rule_name: 'reverse_entry',
+            enabled: true,
+            parameters: {
+                door_out_debounce_frames: parseInt(document.getElementById('reverse-entry-debounce').value),
+                overlap_threshold: parseFloat(document.getElementById('reverse-entry-overlap').value)
+            }
+        });
+    }
+
+    // 验证所有通道都有检测区域
+    const enabledChannels = channels.filter(ch => ch.enabled);
+    for (let channel of enabledChannels) {
+        if (!channel.detection_area) {
+            alert(`通道 ${channel.channel_id} 的检测区域未标注,请先完成标注`);
+            goToStep(3);
+            return;
+        }
+    }
 
     // 构建配置对象
     const config = {
@@ -573,15 +780,27 @@ async function saveConfiguration() {
             message_max_retries: 3,
             message_retry_delay: 2
         },
-        channels: channels.filter(ch => ch.enabled).map(ch => ({
-            channel_id: ch.channel_id,
-            channel_name: ch.channel_name,
-            video_source: ch.video_source,
-            detection_area: ch.detection_area,
-            doors: ch.doors,
-            enabled: true,
-            stream_active: false
-        }))
+        channels: enabledChannels.map(ch => {
+            // 获取标注数据
+            const annotations = channelAnnotations[ch.channel_id];
+
+            return {
+                channel_id: ch.channel_id,
+                channel_name: ch.channel_name,
+                video_source: ch.video_source,
+                detection_area: ch.detection_area,
+                doors: annotations.doors
+                    .filter(door => door.door_area)  // 只包含已标注的门
+                    .map(door => ({
+                        door_id: door.door_id,
+                        door_name: door.door_name,
+                        door_area: door.door_area
+                        // warning_light_area 是可选字段，不设置时后端会使用None
+                    })),
+                enabled: true,
+                stream_active: false
+            };
+        })
     };
 
     try {
@@ -597,9 +816,29 @@ async function saveConfiguration() {
             throw new Error('保存配置失败');
         }
 
+        const result = await response.json();
+        if (!result.success) {
+            throw new Error(result.message || '保存配置失败');
+        }
+
         // 显示成功页面
         document.getElementById('step4').style.display = 'none';
         document.getElementById('step-complete').style.display = 'block';
+
+        // 启动倒计时
+        let countdown = 3;
+        const countdownElement = document.getElementById('countdown');
+        const timer = setInterval(() => {
+            countdown--;
+            if (countdownElement) {
+                countdownElement.textContent = countdown;
+            }
+            if (countdown <= 0) {
+                clearInterval(timer);
+                goToMonitor();
+            }
+        }, 1000);
+
     } catch (error) {
         alert(`保存配置失败: ${error.message}`);
         console.error('Error saving config:', error);
@@ -608,5 +847,15 @@ async function saveConfiguration() {
 
 // 进入监控页面
 function goToMonitor() {
-    window.location.href = '/';
+    // 使用当前时间戳避免浏览器缓存
+    window.location.href = '/?t=' + Date.now();
+}
+
+// 切换逆向闯入规则参数显示
+function toggleReverseEntryParams() {
+    const checkbox = document.getElementById('rule-reverse-entry');
+    const paramsDiv = document.getElementById('reverse-entry-params');
+    if (paramsDiv) {
+        paramsDiv.style.display = checkbox.checked ? 'block' : 'none';
+    }
 }
