@@ -32,7 +32,7 @@ function initializeChannels() {
             detection_area: null,
             doors: [],
             enabled: i < 4, // 默认启用前4个
-            stream_active: false
+            stream_active: true
         });
         channelAnnotations[channels[i].channel_id] = {
             detection_area: null,
@@ -129,7 +129,7 @@ function addChannel() {
         detection_area: null,
         doors: [],
         enabled: true,
-        stream_active: false
+        stream_active: true
     };
 
     channels.push(newChannel);
@@ -798,7 +798,7 @@ async function saveConfiguration() {
                         // warning_light_area 是可选字段，不设置时后端会使用None
                     })),
                 enabled: true,
-                stream_active: false
+                stream_active: true
             };
         })
     };

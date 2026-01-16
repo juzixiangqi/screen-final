@@ -6,7 +6,12 @@
       "Bash(uv pip install:*)",
       "Bash(ffmpeg:*)",
       "Bash(uv run python:*)",
-      "Bash(uv add:*)"
+      "Bash(uv add:*)",
+      "Bash(timeout:*)",
+      "Bash(findstr:*)",
+      "Bash(curl:*)",
+      "Bash(python:*)",
+      "Bash(taskkill:*)"
     ]
   }
 }

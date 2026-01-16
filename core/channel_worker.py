@@ -48,7 +48,8 @@ class ChannelWorker(multiprocessing.Process):
         self,
         channel_config: ChannelConfig,
         common_config: MultiChannelSystemConfig,
-        worker_id: int = 0
+        worker_id: int = 0,
+        ipc: Optional[IPCHandler] = None
     ):
         """
         初始化Worker进程
@@ -57,6 +58,7 @@ class ChannelWorker(multiprocessing.Process):
             channel_config: 通道配置
             common_config: 公共配置
             worker_id: Worker ID(用于重启计数)
+            ipc: IPC处理器(必须由主进程创建并传递)
         """
         super().__init__()
         self.channel_config = channel_config
@@ -70,8 +72,8 @@ class ChannelWorker(multiprocessing.Process):
         self.is_running = multiprocessing.Event()
         self.should_stop = multiprocessing.Event()
 
-        # IPC(在start()后创建,避免跨进程问题)
-        self.ipc: Optional[IPCHandler] = None
+        # IPC(由主进程创建并传递,确保进程间共享)
+        self.ipc = ipc
 
         # 组件(在run()中初始化)
         self.video_input: Optional[VideoInput] = None
@@ -113,17 +115,20 @@ class ChannelWorker(multiprocessing.Process):
         logger.info(f"{'='*60}")
 
         try:
-            # 1. 初始化IPC
-            self.ipc = IPCHandler(self.channel_id)
-            logger.info(f"IPC已初始化: {self.channel_id}")
+            # 检查IPC是否已初始化
+            if self.ipc is None:
+                logger.error(f"IPC处理器未传递,无法继续")
+                return
 
-            # 2. 初始化所有组件
+            logger.info(f"IPC已就绪: {self.channel_id}")
+
+            # 1. 初始化所有组件
             if not self._initialize_components():
                 logger.error(f"组件初始化失败: {self.channel_id}")
                 self.ipc.report_error("组件初始化失败", traceback.format_exc())
                 return
 
-            # 3. 启动主循环
+            # 2. 启动主循环
             self.is_running.set()
             self.start_time = time.time()
             self.last_fps_update = self.start_time
@@ -324,8 +329,26 @@ class ChannelWorker(multiprocessing.Process):
                         )
 
                         if completed_task:
-                            # TODO: 保存违规视频(异步)
-                            pass
+                            # 获取视频帧并通过IPC发送到主进程
+                            if self.buffer_manager:
+                                frames_data = self.buffer_manager.get_frames_around_timestamp(
+                                    (completed_task.start_timestamp + completed_task.end_timestamp) / 2,
+                                    pre_seconds=5.0,
+                                    post_seconds=5.0
+                                )
+
+                                if frames_data:
+                                    # 提取帧(去掉时间戳)
+                                    frames = [frame for frame, _ in frames_data]
+
+                                    # 通过IPC发送违规事件
+                                    self.ipc.report_violation_event(
+                                        door_id=self.channel_id,
+                                        violation_type=completed_task.get_primary_violation_type(),
+                                        frames=frames,
+                                        fps=self.video_input.get_fps() or 30.0,
+                                        timestamp=completed_task.start_timestamp
+                                    )
 
             # 7. 添加帧到缓冲区
             if self.buffer_manager:
@@ -339,8 +362,19 @@ class ChannelWorker(multiprocessing.Process):
                 try:
                     frame_buffer = self.ipc.get_frame_buffer()
                     frame_buffer.put_frame(annotated_frame)
+
+                    # 定期记录日志(每5秒)
+                    if self.frame_count % 150 == 0:  # 假设30fps, 150帧约5秒
+                        logger.info(f"[{self.channel_id}] 帧已写入共享内存: {annotated_frame.shape}, stream_active={self.channel_config.stream_active}")
                 except Exception as e:
-                    logger.debug(f"共享内存写入失败: {e}")
+                    logger.warning(f"共享内存写入失败: {e}")
+            else:
+                # 定期记录为什么没有写入
+                if self.frame_count % 150 == 0:
+                    if not self.ipc:
+                        logger.warning(f"[{self.channel_id}] IPC未初始化")
+                    elif not self.channel_config.stream_active:
+                        logger.info(f"[{self.channel_id}] stream_active=False, 不写入共享内存")
 
             # 10. 发送到WebRTC(如果启用)
             # if self.frame_source:
@@ -389,6 +423,7 @@ class ChannelWorker(multiprocessing.Process):
         if elapsed > 0:
             status.fps = self.frame_count / elapsed
 
+        logger.debug(f"[{self.channel_id}] 发送状态报告: fps={status.fps:.2f}, frames={status.frame_count}, violations={status.violation_count}")
         self.ipc.report_status(status)
 
     def _draw_detections(self, frame: np.ndarray, detections) -> np.ndarray:

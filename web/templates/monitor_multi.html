@@ -243,6 +243,25 @@
             setInterval(updateStats, 5000);  // 每5秒更新统计
         });
 
+        // 监控启动后自动激活所有启用通道的视频
+        async function autoActivateChannels() {
+            try {
+                const response = await fetch('/api/config');
+                const data = await response.json();
+
+                if (data.success && data.config && data.config.channels) {
+                    // 自动激活所有启用的通道
+                    for (const channel of data.config.channels) {
+                        if (channel.enabled) {
+                            await activateChannel(channel.channel_id);
+                        }
+                    }
+                }
+            } catch (error) {
+                console.error('自动激活通道失败:', error);
+            }
+        }
+
         // 加载通道信息
         async function loadChannelsInfo() {
             try {
@@ -308,6 +327,8 @@
         // 激活通道视频
         async function activateChannel(channelId) {
             const btn = document.getElementById(`activate-${channelId}`);
+            if (!btn) return;  // 如果按钮不存在,直接返回(自动激活时可能还未渲染)
+
             const isActive = btn.classList.contains('active');
 
             if (isActive) {
@@ -385,6 +406,9 @@
 
                     // 开始定期更新统计
                     updateInterval = setInterval(updateStats, 3000);
+
+                    // 自动激活所有启用通道的视频
+                    await autoActivateChannels();
                 } else {
                     alert('启动失败: ' + data.message);
                 }

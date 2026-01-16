@@ -291,12 +291,26 @@ def generate_channel_frames(channel_id: str):
     Args:
         channel_id: 通道ID
     """
+    frame_count = 0
+    last_log_time = time.time()
+
     while True:
         if multi_channel_engine and multi_channel_engine.is_running:
             frame = multi_channel_engine.get_channel_frame(channel_id)
+
+            # 定期记录日志
+            current_time = time.time()
+            if current_time - last_log_time > 5:  # 每5秒记录一次
+                if frame is not None:
+                    logger.info(f"Channel {channel_id}: 正在推流, 已发送 {frame_count} 帧")
+                else:
+                    logger.warning(f"Channel {channel_id}: 无法获取帧 (frame is None)")
+                last_log_time = current_time
+
             if frame is not None:
                 ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
                 if ret:
+                    frame_count += 1
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
                 time.sleep(0.001)

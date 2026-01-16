@@ -23,6 +23,7 @@ class IPCMessage:
     ERROR_REPORT = "error_report"  # 错误报告
     HEARTBEAT = "heartbeat"  # 心跳
     VIDEO_FINISHED = "video_finished"  # 视频播放完毕
+    VIOLATION_EVENT = "violation_event"  # 违规事件(包含视频帧数据)
 
     # 主进程 → Worker
     STOP_COMMAND = "stop"  # 停止命令
@@ -96,7 +97,8 @@ class IPCFrameBuffer:
         self.channel_id = channel_id
         self.shape = shape
         self.dtype = dtype
-        self.nbytes = np.prod(shape) * np.dtype(dtype).itemsize
+        # 修复: 将numpy.int64转换为Python int,避免Windows CreateFileMapping类型错误
+        self.nbytes = int(np.prod(shape) * np.dtype(dtype).itemsize)
 
         # 创建共享内存
         self.shm_name = f"frame_buffer_{channel_id}"
@@ -124,8 +126,34 @@ class IPCFrameBuffer:
         Args:
             frame: OpenCV帧(BGR格式)
         """
+        # 如果形状不匹配,重新创建共享内存
         if frame.shape != self.shape:
-            raise ValueError(f"帧形状不匹配: 期望{self.shape}, 实际{frame.shape}")
+            logger.info(f"帧形状变化: {self.shape} -> {frame.shape}, 重新创建共享内存")
+
+            # 关闭旧的共享内存
+            if hasattr(self, '_shm') and self._owned:
+                self._shm.close()
+                try:
+                    self._shm.unlink()
+                except:
+                    pass
+
+            # 更新形状
+            self.shape = frame.shape
+            # 修复: 将numpy.int64转换为Python int
+            self.nbytes = int(np.prod(self.shape) * np.dtype(self.dtype).itemsize)
+
+            # 创建新的共享内存
+            self.shm_name = f"frame_buffer_{self.channel_id}"
+            self._shm = multiprocessing.shared_memory.SharedMemory(
+                name=self.shm_name,
+                create=True,
+                size=self.nbytes
+            )
+            self._owned = True
+
+            # 创建numpy数组视图
+            self._array = np.ndarray(self.shape, dtype=self.dtype, buffer=self._shm.buf)
 
         # 零拷贝: 直接写入共享内存
         np.copyto(self._array, frame)
@@ -211,7 +239,8 @@ class IPCHandler:
                 'timestamp': time.time()
             }, block=False)
         except Exception as e:
-            logger.warning(f"状态报告失败: {e}")
+            import traceback
+            logger.warning(f"状态报告失败: {type(e).__name__}: {e}\n{traceback.format_exc()}")
 
     def report_error(self, error_message: str, traceback_str: str = ""):
         """
@@ -248,7 +277,7 @@ class IPCHandler:
     def report_video_finished(self):
         """
         Worker报告视频播放完毕
-        
+
         当本地视频文件播放结束时调用，通知主进程该通道已结束
         """
         try:
@@ -264,6 +293,38 @@ class IPCHandler:
             logger.info(f"视频结束通知已发送: {self.channel_id}")
         except Exception as e:
             logger.error(f"视频结束通知发送失败: {e}")
+
+    def report_violation_event(self, door_id: str, violation_type: str,
+                               frames: list, fps: float, timestamp: float):
+        """
+        Worker报告违规事件到主进程
+
+        Args:
+            door_id: 门ID
+            violation_type: 违规类型
+            frames: 视频帧列表 (numpy数组)
+            fps: 帧率
+            timestamp: 事件时间戳
+        """
+        try:
+            # 将numpy帧转换为列表(可序列化)
+            frames_list = [frame.tolist() for frame in frames]
+
+            self.status_queue.put({
+                'type': IPCMessage.VIOLATION_EVENT,
+                'channel_id': self.channel_id,
+                'timestamp': time.time(),
+                'data': {
+                    'door_id': door_id,
+                    'violation_type': violation_type,
+                    'frames': frames_list,
+                    'fps': fps,
+                    'event_timestamp': timestamp
+                }
+            }, block=False)
+            logger.debug(f"违规事件已发送: {self.channel_id} - {door_id} - {violation_type}")
+        except Exception as e:
+            logger.error(f"违规事件发送失败: {e}")
 
     def receive_control(self, timeout: float = 0.1) -> Optional[Dict[str, Any]]:
         """

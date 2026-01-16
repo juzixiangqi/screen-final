@@ -41,12 +41,18 @@ class ViolationDetector:
         """初始化违规规则"""
         # 从配置加载规则
         rule_configs = self.config.get('violation_rules', [])
-        
+
         for rule_config in rule_configs:
             rule_name = rule_config.get('rule_name')
             enabled = rule_config.get('enabled', True)
+
+            # 只加载启用的规则
+            if not enabled:
+                logger.debug(f"跳过已禁用的规则: {rule_name}")
+                continue
+
             parameters = rule_config.get('parameters', {})
-            
+
             # 根据规则名称创建规则实例
             if rule_name == 'multi_person':
                 rule = MultiPersonRule(enabled=enabled, parameters=parameters)

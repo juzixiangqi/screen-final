@@ -116,6 +116,9 @@ class MultiProcessManager:
         # 线程锁
         self._lock = threading.Lock()
 
+        # 存储管理器(在主进程中管理MinIO和RabbitMQ)
+        self.storage_manager: Optional['StorageManager'] = None
+
     def start_all_workers(self) -> bool:
         """
         启动所有Worker进程
@@ -163,6 +166,33 @@ class MultiProcessManager:
         )
         self.status_thread.start()
 
+        # 初始化存储管理器
+        logger.info("初始化存储管理器...")
+        from storage.storage_manager import StorageManager
+
+        minio_config = {
+            'minio_endpoint': self.config.common.minio_endpoint,
+            'minio_access_key': self.config.common.minio_access_key,
+            'minio_secret_key': self.config.common.minio_secret_key,
+            'minio_bucket_name': self.config.common.minio_bucket_name,
+            'minio_secure': self.config.common.minio_secure
+        }
+
+        rabbitmq_config = {
+            'rabbitmq_host': self.config.common.rabbitmq_host,
+            'rabbitmq_port': self.config.common.rabbitmq_port,
+            'rabbitmq_username': self.config.common.rabbitmq_username,
+            'rabbitmq_password': self.config.common.rabbitmq_password,
+            'rabbitmq_queue': self.config.common.rabbitmq_queue,
+            'rabbitmq_exchange': self.config.common.rabbitmq_exchange,
+            'rabbitmq_virtual_host': self.config.common.rabbitmq_virtual_host,
+            'message_max_retries': self.config.common.message_max_retries,
+            'message_retry_delay': self.config.common.message_retry_delay
+        }
+
+        self.storage_manager = StorageManager(minio_config, rabbitmq_config)
+        self.storage_manager.start()
+
         logger.info(f"✅ 多进程监控引擎已启动, 运行中Worker数量: {len(self.workers)}")
         return True
 
@@ -179,15 +209,16 @@ class MultiProcessManager:
         channel_id = channel_config.channel_id
 
         try:
-            # 创建IPC处理器
+            # 创建IPC处理器(主进程创建,确保进程间共享)
             ipc = IPCHandler(channel_id)
             self.ipc_handlers[channel_id] = ipc
 
-            # 创建Worker进程
+            # 创建Worker进程,传递IPC处理器
             worker = ChannelWorker(
                 channel_config=channel_config,
                 common_config=self.config.common,
-                worker_id=len(self.workers) + 1
+                worker_id=len(self.workers) + 1,
+                ipc=ipc  # 传递IPC处理器,确保进程间共享
             )
 
             # 启动进程
@@ -302,6 +333,7 @@ class MultiProcessManager:
                         if report is None:
                             break
 
+                        logger.debug(f"主进程收到状态报告: {channel_id}, 类型: {report.get('type')}")
                         # 处理状态报告
                         self._process_status_report(report)
 
@@ -344,6 +376,23 @@ class MultiProcessManager:
             with self._lock:
                 self._finished_channels.add(channel_id)
 
+        elif msg_type == IPCMessage.VIOLATION_EVENT:
+            # 处理违规事件
+            logger.info(f"收到违规事件: {channel_id}")
+            if self.storage_manager:
+                # 将帧列表转换回numpy数组
+                import numpy as np
+                event_data = report['data']
+                frames_list = event_data['frames']
+                frames = [np.array(frame, dtype=np.uint8) for frame in frames_list]
+
+                # 更新事件数据
+                event_data['channel_id'] = channel_id
+                event_data['frames'] = frames
+
+                # 交给存储管理器处理
+                self.storage_manager.handle_violation_event(event_data)
+
     def stop_all_workers(self):
         """停止所有Worker进程"""
         if not self.is_running:
@@ -378,6 +427,10 @@ class MultiProcessManager:
 
         if self.status_thread:
             self.status_thread.join(timeout=2)
+
+        # 停止存储管理器
+        if self.storage_manager:
+            self.storage_manager.stop()
 
         # 清空字典
         self.workers.clear()
@@ -423,15 +476,22 @@ class MultiProcessManager:
         """
         ipc = self.ipc_handlers.get(channel_id)
         if not ipc:
+            logger.debug(f"获取帧失败: {channel_id}, IPC处理器不存在")
             return None
 
         try:
             frame_buffer = ipc.get_frame_buffer()
             frame = frame_buffer.get_frame()
+
+            if frame is not None:
+                logger.debug(f"成功获取帧: {channel_id}, 形状: {frame.shape}")
+            else:
+                logger.debug(f"获取帧为None: {channel_id}")
+
             return frame
 
         except Exception as e:
-            logger.debug(f"获取帧失败: {channel_id}, 错误: {e}")
+            logger.warning(f"获取帧失败: {channel_id}, 错误: {e}")
 
         return None
 
