@@ -209,8 +209,38 @@ class MultiProcessManager:
         channel_id = channel_config.channel_id
 
         try:
-            # 创建IPC处理器(主进程创建,确保进程间共享)
-            ipc = IPCHandler(channel_id)
+            # 步骤1: 先清理该通道的旧IPC(如果存在)
+            if channel_id in self.ipc_handlers:
+                logger.info(f"🧹 清理通道 {channel_id} 的旧IPC...")
+                self.ipc_handlers[channel_id].cleanup()
+                del self.ipc_handlers[channel_id]
+                # Windows需要额外等待,确保共享内存完全释放
+                import time
+                time.sleep(1.0)
+
+            # 步骤2: 先读取第一帧获取视频分辨率
+            video_shape = None
+            try:
+                from core.video_input import VideoInput
+                temp_video = VideoInput(
+                    source_type=channel_config.video_source.type,
+                    source_path=channel_config.video_source.path
+                )
+                if temp_video.start():
+                    ret, first_frame, _ = temp_video.read()
+                    if ret and first_frame is not None:
+                        video_shape = first_frame.shape
+                        logger.info(f"📹 检测到视频分辨率: {channel_id} -> {video_shape}")
+                    temp_video.stop()
+            except Exception as e:
+                logger.warning(f"⚠️ 无法预读取视频帧: {e}，使用默认分辨率")
+
+            # 使用检测到的分辨率或默认分辨率
+            frame_shape = video_shape if video_shape else (480, 640, 3)
+            logger.info(f"🎨 创建共享内存，形状: {frame_shape}")
+
+            # 步骤3: 创建IPC处理器(主进程创建,确保进程间共享)
+            ipc = IPCHandler(channel_id, frame_shape=frame_shape)
             self.ipc_handlers[channel_id] = ipc
 
             # 创建Worker进程,传递IPC处理器
@@ -225,7 +255,7 @@ class MultiProcessManager:
             worker.start()
             self.workers[channel_id] = worker
 
-            logger.info(f"✅ Worker已启动: {channel_id} (PID: {worker.pid})")
+            logger.info(f"✅ Worker已启动: {channel_id} (PID: {worker.pid}), 共享内存: {frame_shape}")
             return True
 
         except Exception as e:

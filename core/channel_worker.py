@@ -256,6 +256,35 @@ class ChannelWorker(multiprocessing.Process):
             # )
             logger.info(f"✅ 帧率控制器已初始化")
 
+            # 8. 读取初始帧验证
+            logger.info(f"[8/7] 读取初始帧验证...")
+            ret, first_frame, _ = self.video_input.read()
+            if ret and first_frame is not None:
+                logger.info(f"📹 初始帧形状: {first_frame.shape}")
+
+                # 验证共享内存大小是否匹配
+                if self.ipc and self.channel_config.stream_active:
+                    frame_buffer = self.ipc.get_frame_buffer()
+                    if first_frame.shape != frame_buffer.shape:
+                        logger.error(f"❌ 帧形状不匹配! frame={first_frame.shape}, buffer={frame_buffer.shape}")
+                        logger.error(f"   这意味着主进程创建的共享内存大小不正确")
+                    else:
+                        logger.info(f"✅ 帧形状与共享内存匹配")
+
+                # 绘制初始状态标注并写入
+                if self.ipc and self.channel_config.stream_active:
+                    try:
+                        annotated_frame = first_frame.copy()
+                        cv2.putText(annotated_frame, "Initializing...", (10, 30),
+                                   cv2.FONT_HERSHEY_SIMPLEX, 1, (0, 255, 0), 2)
+                        frame_buffer = self.ipc.get_frame_buffer()
+                        frame_buffer.put_frame(annotated_frame)
+                        logger.info(f"✅ 初始帧已写入共享内存: {annotated_frame.shape}")
+                    except Exception as e:
+                        logger.warning(f"写入初始帧失败: {e}", exc_info=True)
+            else:
+                logger.warning(f"⚠️ 无法读取初始帧")
+
             return True
 
         except Exception as e:
@@ -398,20 +427,28 @@ class ChannelWorker(multiprocessing.Process):
             if self.ipc and self.channel_config.stream_active:
                 try:
                     frame_buffer = self.ipc.get_frame_buffer()
+
+                    # 详细日志：前10帧每帧都记录，之后每5秒记录一次
+                    if self.frame_count < 10:
+                        logger.info(f"📤 [{self.channel_id}] 写入帧#{self.frame_count}: frame_shape={annotated_frame.shape}, buffer_shape={frame_buffer.shape}")
+                    elif self.frame_count % 150 == 0:  # 假设30fps, 150帧约5秒
+                        logger.info(f"📤 [{self.channel_id}] 定期日志: 已写入{self.frame_count}帧, shape={annotated_frame.shape}")
+
                     frame_buffer.put_frame(annotated_frame)
 
-                    # 定期记录日志(每5秒)
-                    if self.frame_count % 150 == 0:  # 假设30fps, 150帧约5秒
-                        logger.info(f"[{self.channel_id}] 帧已写入共享内存: {annotated_frame.shape}, stream_active={self.channel_config.stream_active}")
                 except Exception as e:
-                    logger.warning(f"共享内存写入失败: {e}")
+                    # 前10帧如果出错，详细记录
+                    if self.frame_count < 10:
+                        logger.error(f"❌ [{self.channel_id}] 帧#{self.frame_count}写入失败: {e}", exc_info=True)
+                    else:
+                        logger.warning(f"⚠️ [{self.channel_id}] 帧写入失败(帧#{self.frame_count}): {e}")
             else:
                 # 定期记录为什么没有写入
-                if self.frame_count % 150 == 0:
+                if self.frame_count < 10 or self.frame_count % 150 == 0:
                     if not self.ipc:
-                        logger.warning(f"[{self.channel_id}] IPC未初始化")
+                        logger.warning(f"⚠️ [{self.channel_id}] IPC未初始化，无法写入帧")
                     elif not self.channel_config.stream_active:
-                        logger.info(f"[{self.channel_id}] stream_active=False, 不写入共享内存")
+                        logger.info(f"ℹ️ [{self.channel_id}] stream_active=False，跳过帧写入")
 
             # 10. 发送到WebRTC(如果启用)
             # if self.frame_source:

@@ -85,7 +85,7 @@ class IPCFrameBuffer:
     - 跨平台兼容性(Linux/Windows/macOS)
     """
 
-    def __init__(self, channel_id: str, shape: tuple, dtype: np.dtype = np.uint8):
+    def __init__(self, channel_id: str, shape: tuple, dtype: np.dtype = np.uint8, create: bool = True):
         """
         初始化共享内存帧缓冲区
 
@@ -93,6 +93,7 @@ class IPCFrameBuffer:
             channel_id: 通道ID
             shape: 帧形状 (height, width, channels)
             dtype: 数据类型
+            create: True=创建新的共享内存(主进程), False=连接到已存在的共享内存(Worker进程)
         """
         self.channel_id = channel_id
         self.shape = shape
@@ -102,19 +103,81 @@ class IPCFrameBuffer:
 
         # 创建共享内存
         self.shm_name = f"frame_buffer_{channel_id}"
-        try:
-            self._shm = multiprocessing.shared_memory.SharedMemory(
-                name=self.shm_name,
-                create=True,
-                size=self.nbytes
-            )
-            self._owned = True
-            logger.debug(f"创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes")
-        except FileExistsError:
-            # 共享内存已存在,连接到它
-            self._shm = multiprocessing.shared_memory.SharedMemory(name=self.shm_name)
-            self._owned = False
-            logger.debug(f"连接到已有共享内存: {self.shm_name}")
+
+        if create:
+            # === 主进程: 创建新的共享内存 ===
+            # Windows共享内存清理的辅助函数
+            def cleanup_existing_shm(name):
+                """清理已存在的共享内存，带重试"""
+                max_attempts = 3
+                for attempt in range(max_attempts):
+                    try:
+                        old_shm = multiprocessing.shared_memory.SharedMemory(name=name)
+                        old_shm.close()
+                        old_shm.unlink()
+                        logger.info(f"✅ 已清理旧的共享内存: {name} (尝试 {attempt + 1}/{max_attempts})")
+                        # Windows需要更长时间确保清理完成
+                        import time
+                        time.sleep(0.5)  # 增加到500ms
+                        return True
+                    except FileNotFoundError:
+                        # 已经被清理了
+                        logger.info(f"✅ 共享内存已被清理: {name}")
+                        return True
+                    except Exception as e:
+                        logger.warning(f"清理共享内存失败 (尝试 {attempt + 1}/{max_attempts}): {e}")
+                        if attempt < max_attempts - 1:
+                            import time
+                            time.sleep(0.5)
+                return False
+
+            try:
+                self._shm = multiprocessing.shared_memory.SharedMemory(
+                    name=self.shm_name,
+                    create=True,
+                    size=self.nbytes
+                )
+                self._owned = True
+                logger.info(f"✅ 创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes, 形状: {shape}")
+            except FileExistsError:
+                # 共享内存已存在，先尝试清理
+                logger.warning(f"⚠️ 共享内存已存在: {self.shm_name}, 尝试清理...")
+                cleanup_existing_shm(self.shm_name)
+
+                # 再次尝试创建，最多重试3次
+                for attempt in range(3):
+                    try:
+                        self._shm = multiprocessing.shared_memory.SharedMemory(
+                            name=self.shm_name,
+                            create=True,
+                            size=self.nbytes
+                        )
+                        self._owned = True
+                        logger.info(f"✅ 重新创建共享内存成功 (尝试 {attempt + 1}/3)")
+                        break
+                    except FileExistsError:
+                        if attempt < 2:
+                            logger.warning(f"⚠️ 重新创建失败，再次清理 (尝试 {attempt + 2}/3)...")
+                            cleanup_existing_shm(self.shm_name)
+                        else:
+                            # 最后一次尝试失败，抛出异常
+                            logger.error(f"❌ 无法创建共享内存，已重试3次")
+                            raise
+        else:
+            # === Worker进程: 连接到主进程已创建的共享内存 ===
+            try:
+                self._shm = multiprocessing.shared_memory.SharedMemory(
+                    name=self.shm_name,
+                    create=False  # 连接到已存在的共享内存
+                )
+                self._owned = False  # 不负责释放
+                logger.info(f"✅ Worker进程已连接到共享内存: {self.shm_name}, 大小: {self.nbytes} bytes")
+            except FileNotFoundError:
+                logger.error(f"❌ 共享内存不存在: {self.shm_name}，主进程可能还未创建")
+                raise
+            except Exception as e:
+                logger.error(f"❌ 连接共享内存失败: {e}")
+                raise
 
         # 创建numpy数组视图
         self._array = np.ndarray(shape, dtype=dtype, buffer=self._shm.buf)
@@ -213,13 +276,30 @@ class IPCHandler:
         self.frame_buffer: Optional[IPCFrameBuffer] = None
 
     def get_frame_buffer(self) -> IPCFrameBuffer:
-        """获取或创建帧缓冲区"""
+        """
+        获取或创建帧缓冲区
+
+        注意: 主进程负责创建共享内存(create=True),Worker进程连接到已存在的共享内存(create=False)
+        """
         if self.frame_buffer is None:
-            self.frame_buffer = IPCFrameBuffer(
-                self.channel_id,
-                self.frame_shape,
-                dtype=np.uint8
-            )
+            # 默认行为:尝试连接到已存在的共享内存(Worker进程)
+            # 如果连接失败,则创建新的(主进程)
+            try:
+                self.frame_buffer = IPCFrameBuffer(
+                    self.channel_id,
+                    self.frame_shape,
+                    dtype=np.uint8,
+                    create=False  # 先尝试连接
+                )
+            except FileNotFoundError:
+                # 共享内存不存在,创建新的(主进程)
+                logger.info(f"📹 创建新的共享内存: {self.channel_id}")
+                self.frame_buffer = IPCFrameBuffer(
+                    self.channel_id,
+                    self.frame_shape,
+                    dtype=np.uint8,
+                    create=True  # 创建新的
+                )
         return self.frame_buffer
 
     # === Worker进程调用 ===

@@ -619,8 +619,61 @@ screenFinal/
 9. **批处理优化**: VideoBuffer使用批处理减少锁竞争,提升并发性能
 10. **高精度帧率控制**: Windows系统设置1ms计时器精度,提升帧率控制精度
 
+## Deprecated Code
+
+项目经过多次架构演进，从单进程→多线程→多进程。为保持代码库清晰，所有旧架构代码已移动到 [deprecated/](deprecated/) 文件夹。
+
+### Deprecated 文件夹结构
+
+```
+deprecated/
+├── multi_channel_engine.py      # 旧的多线程架构引擎
+├── video_writer_pool.py         # 旧的线程池视频写入器
+├── video_analyzer.py            # 旧的独立视频分析脚本
+├── video_analysis_service.py    # 旧的AI视频分析服务
+├── main_multi.py                # 旧的主入口文件(使用多线程架构)
+├── performance_test.py          # 旧架构性能测试
+├── performance_simple_test.py   # 简化性能测试
+├── test_*.py                    # 各种旧架构测试文件
+├── check_ffmpeg.py              # FFmpeg检查脚本
+├── clear_rabbitmq_queue.py      # RabbitMQ队列清理脚本
+├── download_and_check_video.py  # 视频下载检查脚本
+├── read_rabbitmq_messages.py    # RabbitMQ消息读取脚本
+├── verify_minio_upload.py       # MinIO上传验证脚本
+└── verify_video_stream.py       # 视频流验证脚本
+```
+
+### 旧架构说明
+
+1. **单进程架构** (最早版本)
+   - 所有通道在同一个进程中顺序执行
+   - 性能瓶颈严重，已被完全废弃
+
+2. **多线程架构** (deprecated/multi_channel_engine.py)
+   - 使用 `ThreadPoolExecutor` 管理多个通道
+   - 受Python GIL限制，无法充分利用多核CPU
+   - 所有通道共享同一个YOLO模型实例
+   - 已被多进程架构完全替代
+
+3. **多进程架构** (当前使用的架构)
+   - 每个通道运行在独立的Python进程中
+   - 每个进程拥有独立的GIL和YOLO推理实例
+   - 真正的并行计算，GPU利用率提升8倍
+   - 详见 [MultiProcessManager](core/multi_process_manager.py)
+
+### 旧代码用途参考
+
+虽然这些代码已不再使用，但它们可能包含有价值的参考实现：
+- **性能测试**: 可用于对比新旧架构的性能差异
+- **测试用例**: 了解各种功能的测试方法
+- **AI分析**: 旧的视频分析实现方式
+- **脚本工具**: 验证和调试辅助工具
+
+**重要提示**: 请勿在当前项目中使用deprecated文件夹中的代码。所有新功能开发和bug修复都应该基于当前的多进程架构。
+
 ## Additional Resources
 
 - [多进程架构设计文档](MULTIPROCESS_DESIGN.md) - 详细的多进程架构设计方案
 - [测试记录](TESTING_RECORD.md) - 测试过程中的问题和解决方案
 - [README.md](README.md) - 项目概述和快速开始指南
+- [Deprecated代码说明](deprecated/README.md) - 旧架构代码的详细说明

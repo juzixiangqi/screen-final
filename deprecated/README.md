@@ -148,6 +148,148 @@ WARNING: RabbitMQ连接失败,系统将降级运行(不发送消息)
 - `core/ipc_handler.py` - IPC消息定义
 - `core/channel_worker.py` - Worker进程使用示例
 
+## 文件分类说明
+
+### 核心架构文件
+
+#### multi_channel_engine.py
+**作用**: 旧的多线程监控引擎
+**类**:
+- `SingleChannelMonitor` - 单通道监控器（线程版本）
+- `MultiChannelMonitorEngine` - 多通道监控引擎（线程池版本）
+
+**为什么废弃**:
+- 使用 `ThreadPoolExecutor` 受GIL限制
+- 所有通道共享同一个YOLO模型，无法并行推理
+- 被 `MultiProcessManager` 和 `ChannelWorker` 完全替代
+
+#### video_writer_pool.py
+**作用**: 线程池视频写入管理器
+**功能**: 使用线程池异步写入视频文件
+
+**为什么废弃**:
+- 旧架构的一部分，配合多线程引擎使用
+- 新架构中每个Worker进程独立处理视频写入
+
+### AI分析相关
+
+#### video_analyzer.py
+**作用**: 独立的视频违规分析脚本
+**功能**:
+- 从视频中提取关键帧
+- 调用AI视觉模型分析
+- 输出违规信息
+
+**为什么废弃**:
+- 独立脚本，与主系统集成度低
+- 新架构使用 `ai_video_analyzer.py`（GLM-4）
+
+#### video_analysis_service.py
+**作用**: 违规视频AI分析服务
+**功能**: 后台线程异步分析违规视频
+
+**为什么废弃**:
+- 使用线程池，受GIL限制
+- 新架构使用进程间通信和GLM-4分析
+
+### 测试文件
+
+所有 `test_*.py` 文件都是为旧架构编写的测试用例：
+- `test_ai_analysis.py` - AI分析测试
+- `test_full_pipeline.py` - 完整流程测试
+- `test_glm_analysis.py` - GLM-4分析测试
+- `test_performance.py` - 性能测试
+- `test_rabbitmq.py` - RabbitMQ测试
+- `test_real_violation_video.py` - 真实违规视频测试
+- `test_storage_connection.py` - 存储连接测试
+- `test_video_compress_upload.py` - 视频压缩上传测试
+- `test_video_fps.py` - 视频帧率测试
+- `test_video_fps_fix.py` - 帧率修复测试
+- `test_video_stream.py` - 视频流测试
+- `test_violation_full_pipeline.py` - 违规检测完整流程测试
+- `test_violation_video.py` - 违规视频测试
+- `test_violation_video_save.py` - 违规视频保存测试
+
+**为什么废弃**: 这些测试都是针对多线程架构的，不适用于当前的多进程架构
+
+### 性能测试
+
+#### performance_test.py 和 performance_simple_test.py
+**作用**: 测试系统性能
+**为什么废弃**:
+- 针对旧架构的性能测试
+- 新架构需要新的性能测试方案
+
+### 辅助脚本
+
+#### check_ffmpeg.py
+**作用**: 检查FFmpeg是否安装
+
+#### clear_rabbitmq_queue.py
+**作用**: 清空RabbitMQ队列
+
+#### download_and_check_video.py
+**作用**: 下载和检查视频文件
+
+#### read_rabbitmq_messages.py
+**作用**: 读取RabbitMQ消息
+
+#### verify_minio_upload.py
+**作用**: 验证MinIO上传功能
+
+#### verify_video_stream.py
+**作用**: 验证视频流功能
+
+**为什么废弃**: 这些是临时调试脚本，不是核心功能的一部分
+
+## 新旧架构对比
+
+| 特性 | 多线程架构（旧） | 多进程架构（新） |
+|------|------------------|------------------|
+| 并发模型 | ThreadPoolExecutor | multiprocessing |
+| GIL限制 | 受限制，无法充分利用多核 | 每个进程独立GIL |
+| YOLO推理 | 共享模型，串行推理 | 独立模型，并行推理 |
+| GPU利用率 | 低（~12%） | 高（~96%） |
+| 性能 | 8路 ~10fps | 8路 ~24-30fps |
+| 隔离性 | 一个线程崩溃影响全局 | 进程隔离，崩溃不影响其他通道 |
+| 通信 | 共享内存 + 锁 | IPC (Queue + Event) |
+| 核心文件 | multi_channel_engine.py | multi_process_manager.py + channel_worker.py |
+
+## 迁移指南
+
+如果您需要参考旧代码实现新功能，请注意：
+
+1. **不要直接复制旧代码**
+   - 旧代码的架构模式已不适用
+   - 应该理解其思路，然后用新架构实现
+
+2. **关注核心逻辑而非架构**
+   - 旧代码的业务逻辑可能仍然有价值
+   - 但需要适配到新的多进程架构
+
+3. **测试用例**
+   - 旧测试用例可以参考，但需要重写
+   - 新架构需要新的测试框架
+
+4. **性能基准**
+   - 可以用旧性能测试作为基准
+   - 对比新旧架构的性能差异
+
+## 当前架构的正确使用方式
+
+如果要开发新功能或修复bug，请参考：
+
+- **核心架构**: `../core/multi_process_manager.py` 和 `../core/channel_worker.py`
+- **进程通信**: `../core/ipc_handler.py`
+- **配置管理**: `../config/multi_channel_config.py`
+- **文档**: `../CLAUDE.md` 和 `../MULTIPROCESS_DESIGN.md`
+
+## 最后更新
+
+- **日期**: 2026-01-18
+- **原因**: 清理代码库，避免AI分析时被旧代码误导
+- **操作**: 将所有旧架构代码移动到deprecated文件夹
+
 ## 总结
 
 多进程架构解决了GIL限制问题,实现了真正的并行计算,同时简化了MinIO和RabbitMQ的连接管理。系统现在可以充分利用多核CPU和GPU资源,性能提升显著。

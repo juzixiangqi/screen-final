@@ -293,6 +293,10 @@ def generate_channel_frames(channel_id: str):
     """
     frame_count = 0
     last_log_time = time.time()
+    consecutive_none_count = 0  # 连续获取None帧的计数
+    max_consecutive_none = 10  # 最大连续None帧数
+
+    logger.info(f"🎬 开始生成视频流: {channel_id}")
 
     while True:
         if multi_channel_engine and multi_channel_engine.is_running:
@@ -302,27 +306,53 @@ def generate_channel_frames(channel_id: str):
             current_time = time.time()
             if current_time - last_log_time > 5:  # 每5秒记录一次
                 if frame is not None:
-                    logger.info(f"Channel {channel_id}: 正在推流, 已发送 {frame_count} 帧")
+                    logger.info(f"✅ Channel {channel_id}: 正在推流, 已发送 {frame_count} 帧, 形状: {frame.shape}")
                 else:
-                    logger.warning(f"Channel {channel_id}: 无法获取帧 (frame is None)")
+                    logger.warning(f"⚠️ Channel {channel_id}: 无法获取帧 (frame is None), 连续None次数: {consecutive_none_count}")
                 last_log_time = current_time
 
             if frame is not None:
+                # 成功获取帧，重置计数器
+                consecutive_none_count = 0
+
+                # 验证帧的有效性
+                if frame.size == 0 or frame.shape[0] == 0:
+                    logger.warning(f"⚠️ Channel {channel_id}: 获取到无效帧 (size={frame.size}, shape={frame.shape})")
+                    time.sleep(0.1)
+                    continue
+
                 ret, jpeg = cv2.imencode('.jpg', frame, [cv2.IMWRITE_JPEG_QUALITY, 85])
                 if ret:
                     frame_count += 1
                     yield (b'--frame\r\n'
                            b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-                time.sleep(0.001)
-                continue
+                else:
+                    logger.warning(f"⚠️ Channel {channel_id}: JPEG编码失败")
 
-        # 占位图
-        placeholder = create_placeholder_frame(f"Channel {channel_id}")
+                time.sleep(0.001)  # 减少CPU占用
+                continue
+            else:
+                # 获取到None帧，增加计数器
+                consecutive_none_count += 1
+
+                # 如果连续获取到太多None帧，说明Worker可能还未就绪
+                if consecutive_none_count < max_consecutive_none:
+                    # 短暂等待后重试
+                    time.sleep(0.1)
+                    continue
+
+        # 占位图 - 显示更友好的等待信息
+        if consecutive_none_count < max_consecutive_none:
+            placeholder_text = f"Channel {channel_id}\n等待视频源..."
+        else:
+            placeholder_text = f"Channel {channel_id}\n视频源未就绪"
+
+        placeholder = create_placeholder_frame(placeholder_text)
         ret, jpeg = cv2.imencode('.jpg', placeholder, [cv2.IMWRITE_JPEG_QUALITY, 85])
         if ret:
             yield (b'--frame\r\n'
                    b'Content-Type: image/jpeg\r\n\r\n' + jpeg.tobytes() + b'\r\n')
-        time.sleep(0.5)
+        time.sleep(0.5)  # 占位图降低刷新频率
 
 
 def create_placeholder_frame(text: str) -> np.ndarray:
