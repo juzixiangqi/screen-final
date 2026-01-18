@@ -624,6 +624,30 @@ async def save_multi_config(request: Request):
 
         config_data = await request.json()
 
+        # 自动修正视频源类型：检查并修正错误的类型设置
+        if 'channels' in config_data:
+            for idx, channel in enumerate(config_data['channels']):
+                if 'video_source' in channel and 'path' in channel['video_source']:
+                    video_path = channel['video_source']['path']
+                    video_type = channel['video_source'].get('type', 'camera')
+
+                    # 视频文件扩展名列表
+                    video_extensions = ('.mp4', '.avi', '.mov', '.mkv', '.flv',
+                                      '.wmv', '.webm', '.m4v', '.mpg', '.mpeg')
+
+                    # 检查路径是否是视频文件
+                    if video_path and video_path.lower().endswith(video_extensions):
+                        # 如果路径是视频文件，但类型设置为 camera，则自动修正
+                        if video_type != 'file':
+                            logger.warning(f"Channel {channel.get('channel_id', idx)}: "
+                                         f"视频路径 '{video_path}' 是文件，但类型设置为 '{video_type}'，自动修正为 'file'")
+                            channel['video_source']['type'] = 'file'
+                    elif video_path and video_type == 'file':
+                        # 如果类型是 file，但路径不是视频文件，发出警告
+                        if not video_path.lower().endswith(video_extensions):
+                            logger.warning(f"Channel {channel.get('channel_id', idx)}: "
+                                         f"视频源类型为 'file'，但路径 '{video_path}' 不是标准视频文件扩展名")
+
         # 调试日志：检查门配置
         if 'channels' in config_data:
             for idx, channel in enumerate(config_data['channels']):

@@ -107,9 +107,35 @@ function updateVideoSourceType(index, type) {
     channels[index].video_source.type = type;
 }
 
-// 更新视频路径
+// 更新视频路径（自动检测视频源类型）
 function updateVideoPath(index, path) {
     channels[index].video_source.path = path;
+
+    // 自动检测视频源类型
+    // 如果路径以 .mp4, .avi, .mov, .mkv, .flv, .wmv 结尾，则为文件类型
+    const videoExtensions = ['.mp4', '.avi', '.mov', '.mkv', '.flv', '.wmv', '.webm', '.m4v'];
+    const lowerPath = path.toLowerCase().trim();
+
+    // 检查是否是视频文件扩展名
+    const isVideoFile = videoExtensions.some(ext => lowerPath.endsWith(ext));
+
+    if (isVideoFile) {
+        // 视频文件，自动设置为 file 类型
+        if (channels[index].video_source.type !== 'file') {
+            channels[index].video_source.type = 'file';
+            // 重新渲染以更新UI显示的类型
+            renderChannels();
+            console.log(`自动检测到视频文件: ${path}, 类型设置为: file`);
+        }
+    } else if (path && !path.startsWith('rtsp://') && !path.startsWith('http://') && !path.startsWith('https://')) {
+        // 如果不是视频文件，也不是 RTSP/HTTP 流，也不是纯数字（摄像头索引）
+        // 则可能是用户输入的文件路径，暂时不改变类型
+        const isNumeric = /^\d+$/.test(path.trim());
+        if (!isNumeric && channels[index].video_source.type === 'camera') {
+            // 可能是错误的配置，提示用户
+            console.warn(`路径 "${path}" 可能不是摄像头源，请确认视频源类型是否正确`);
+        }
+    }
 }
 
 // 添加新通道

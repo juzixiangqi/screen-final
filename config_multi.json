@@ -62,7 +62,7 @@
       "channel_id": "channel_1",
       "channel_name": "通道1",
       "video_source": {
-        "type": "camera",
+        "type": "file",
         "path": "E:\\aiCode\\screenFinal\\data\\video\\666.mp4"
       },
       "detection_area": {
