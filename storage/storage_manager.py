@@ -125,7 +125,8 @@ class StorageManager:
                 - channel_id: 通道ID
                 - door_id: 门ID
                 - violation_type: 违规类型
-                - frames: 视频帧列表 (numpy数组)
+                - video_path: 本地视频文件路径 (Worker已保存)
+                - frames: 视频帧列表 (可选,用于兼容旧方式)
                 - fps: 帧率
                 - timestamp: 事件时间戳
 
@@ -137,38 +138,57 @@ class StorageManager:
                 channel_id = event_data.get('channel_id')
                 door_id = event_data.get('door_id', 'unknown')
                 violation_type = event_data.get('violation_type', 'unknown')
+                video_path = event_data.get('video_path')  # 优先使用文件路径
                 frames = event_data.get('frames', [])
                 fps = event_data.get('fps', 30.0)
                 event_timestamp = event_data.get('timestamp', time.time())
 
-                if not frames:
-                    logger.warning(f"违规事件无视频数据: {channel_id} - {violation_type}")
+                logger.info(f"处理违规事件: {channel_id} - {door_id} - {violation_type}")
+
+                temp_video_path = None
+
+                # 方案1: 优先使用Worker已保存的视频文件 (更高效)
+                if video_path and os.path.exists(video_path):
+                    logger.info(f"✅ 使用Worker已保存的视频文件: {video_path}")
+                    temp_video_path = video_path
+
+                # 方案2: 兼容旧的帧列表方式 (需要重新编码)
+                elif frames:
+                    if not frames:
+                        logger.warning(f"违规事件无视频数据: {channel_id} - {violation_type}")
+                        return False
+
+                    logger.info(f"处理违规事件: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧")
+
+                    # 确保frames是numpy数组格式(从IPC列表转换)
+                    if frames and isinstance(frames[0], list):
+                        # 从IPC接收的是列表格式,需要转换回numpy数组
+                        frames = [np.array(frame, dtype=np.uint8) for frame in frames]
+                        logger.debug(f"已将 {len(frames)} 帧从列表转换为numpy数组")
+
+                    # 保存视频到临时文件
+                    temp_video_path = self._save_video_to_temp(frames, fps, door_id, violation_type)
+                    if not temp_video_path:
+                        logger.error(f"保存视频失败: {channel_id} - {violation_type}")
+                        return False
+                else:
+                    logger.error(f"违规事件无视频数据: {channel_id} - {violation_type}")
                     return False
 
-                logger.info(f"处理违规事件: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧")
-
-                # 确保frames是numpy数组格式(从IPC列表转换)
-                if frames and isinstance(frames[0], list):
-                    # 从IPC接收的是列表格式,需要转换回numpy数组
-                    frames = [np.array(frame, dtype=np.uint8) for frame in frames]
-                    logger.debug(f"已将 {len(frames)} 帧从列表转换为numpy数组")
-
-                # 1. 保存视频到临时文件
-                temp_video_path = self._save_video_to_temp(frames, fps, door_id, violation_type)
-                if not temp_video_path:
-                    logger.error(f"保存视频失败: {channel_id} - {violation_type}")
-                    return False
-
-                # 2. 上传到MinIO
+                # 上传到MinIO
                 video_url = None
                 if self.minio_manager and self.minio_manager.is_connected():
                     object_name = self._upload_to_minio(temp_video_path, event_data)
                     if object_name:
                         # 生成预签名URL (24小时有效期)
                         video_url = self.minio_manager.get_presigned_url(object_name, expires=86400)
-                        logger.info(f"视频已上传: {object_name}")
+                        logger.info(f"✅ 视频已上传到MinIO: {object_name}")
+                    else:
+                        logger.warning(f"⚠️ MinIO上传失败: {temp_video_path}")
+                else:
+                    logger.warning(f"⚠️ MinIO未连接,跳过上传")
 
-                # 3. 发送RabbitMQ消息
+                # 发送RabbitMQ消息
                 if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
                     message_data = {
                         'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
@@ -178,24 +198,27 @@ class StorageManager:
                         'timestamp': datetime.fromtimestamp(event_timestamp).isoformat(),
                         'video_url': video_url,
                         'video_path': temp_video_path if video_url is None else None,
-                        'frame_count': len(frames),
+                        'frame_count': len(frames) if frames else 0,
                         'fps': fps
                     }
 
                     self.rabbitmq_publisher.publish_violation_message(message_data)
-                    logger.info(f"消息已发送: {message_data['violation_id']}")
+                    logger.info(f"✅ RabbitMQ消息已发送: {message_data['violation_id']}")
+                else:
+                    logger.warning(f"⚠️ RabbitMQ未连接,跳过消息发送")
 
-                # 4. 清理临时文件
-                if temp_video_path and os.path.exists(temp_video_path):
-                    try:
-                        os.unlink(temp_video_path)
-                    except Exception as e:
-                        logger.warning(f"清理临时文件失败: {e}")
+                # 注意: 不删除Worker保存的原始视频文件
+                # 只删除我们临时创建的文件(如果有)
+                # if temp_video_path and temp_video_path != video_path and os.path.exists(temp_video_path):
+                #     try:
+                #         os.unlink(temp_video_path)
+                #     except Exception as e:
+                #         logger.warning(f"清理临时文件失败: {e}")
 
                 return True
 
         except Exception as e:
-            logger.error(f"处理违规事件失败: {e}", exc_info=True)
+            logger.error(f"❌ 处理违规事件失败: {e}", exc_info=True)
             return False
 
     def _save_video_to_temp(self, frames: list, fps: float, door_id: str,

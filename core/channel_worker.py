@@ -311,10 +311,57 @@ class ChannelWorker(multiprocessing.Process):
             if not ret:
                 # 检查是否是视频结束（仅对本地文件有效）
                 if self.video_input.is_video_finished():
-                    logger.info(f"视频文件播放完毕，停止通道监控: {self.channel_id}")
+                    logger.info(f"视频文件播放完毕，完成剩余录制任务: {self.channel_id}")
+
+                    # 完成所有剩余的录制任务
+                    if self.recording_manager:
+                        # 使用较大的时间戳确保所有任务都能完成
+                        final_timestamp = timestamp_to_use + 100.0
+                        completed_tasks = self.recording_manager.check_and_complete_tasks(final_timestamp)
+
+                        if completed_tasks:
+                            logger.info(f"完成 {len(completed_tasks)} 个录制任务")
+                            for task in completed_tasks:
+                                logger.info(f"  任务{task.task_id}: {task.output_path}")
+
+                            # 等待异步保存完成
+                            logger.info("等待异步视频保存完成...")
+                            time.sleep(3.0)  # 等待3秒确保保存完成
+
+                            # 发送违规事件到主进程(用于MinIO上传)
+                            for task in completed_tasks:
+                                if task.output_path and self.ipc:
+                                    try:
+                                        import os
+                                        # 检查文件是否存在
+                                        if os.path.exists(task.output_path):
+                                            self.ipc.status_queue.put({
+                                                'type': 'violation_event_file',
+                                                'channel_id': self.channel_id,
+                                                'timestamp': time.time(),
+                                                'data': {
+                                                    'door_id': self.channel_id,
+                                                    'violation_type': task.get_primary_violation_type(),
+                                                    'video_path': task.output_path,
+                                                    'fps': self.video_input.get_fps() or 30.0,
+                                                    'event_timestamp': task.start_timestamp,
+                                                    'violation_count': len(task.violation_types)
+                                                }
+                                            }, block=False)
+                                            logger.info(f"✅ 违规事件已通知主进程: {task.output_path}")
+
+                                            # 等待一小段时间,确保主进程读取到消息
+                                            time.sleep(0.5)  # 等待500ms
+                                        else:
+                                            logger.error(f"❌ 违规视频文件不存在: {task.output_path}")
+                                    except Exception as e:
+                                        logger.error(f"❌ 发送违规事件失败: {e}", exc_info=True)
+
                     # 发送视频结束通知
                     if self.ipc:
                         self.ipc.report_video_finished()
+
+                    logger.info(f"停止通道监控: {self.channel_id}")
                     # 停止Worker
                     self.is_running.clear()
                     self.should_stop.set()
@@ -330,6 +377,11 @@ class ChannelWorker(multiprocessing.Process):
 
             # 4. 更新跟踪器
             tracked_objects = self.tracker.update(detections, frame)
+
+            # 计算要使用的时间戳
+            # 对于本地文件: video_timestamp = current_frame / fps
+            # 对于摄像头: video_timestamp = time.time()
+            timestamp_to_use = video_timestamp if video_timestamp > 0 else time.time()
 
             # 5. 违规检测
             # 为每个门构建context并检测违规
@@ -354,7 +406,7 @@ class ChannelWorker(multiprocessing.Process):
                     'door_area': door_area,
                     'warning_light_area': None,  # 暂不支持
                     'frame': frame,
-                    'frame_timestamp': time.time()
+                    'frame_timestamp': timestamp_to_use  # 使用视频时间戳
                 }
 
                 # 检测违规
@@ -372,8 +424,8 @@ class ChannelWorker(multiprocessing.Process):
                         completed_task = self.recording_manager.on_violation_detected(
                             door_id=self.channel_id,
                             violation_type=violation.violation_type,
-                            event_timestamp=violation.event_timestamp or time.time(),
-                            current_timestamp=time.time()
+                            event_timestamp=violation.event_timestamp or timestamp_to_use,
+                            current_timestamp=timestamp_to_use
                         )
 
                         if completed_task:
@@ -418,7 +470,9 @@ class ChannelWorker(multiprocessing.Process):
 
             # 7. 添加帧到缓冲区
             if self.buffer_manager:
-                self.buffer_manager.add_frame(frame, time.time())
+                # 使用视频时间戳而不是time.time(),确保时间戳一致性
+                # timestamp_to_use已在前面计算
+                self.buffer_manager.add_frame(frame, timestamp_to_use)
 
             # 8. 绘制检测框和标注
             annotated_frame = self._draw_detections(frame, detections)
@@ -470,6 +524,13 @@ class ChannelWorker(multiprocessing.Process):
                 self.ipc.send_heartbeat()
                 self._report_status()
                 last_heartbeat = time.time()
+
+                # 同时检查并完成录制任务
+                if self.recording_manager:
+                    completed_tasks = self.recording_manager.check_and_complete_tasks(timestamp_to_use)
+                    if completed_tasks:
+                        for task in completed_tasks:
+                            logger.info(f"录制任务完成: {task.task_id}, 输出: {task.output_path}")
 
     def _handle_control_command(self, command: dict):
         """处理控制命令"""

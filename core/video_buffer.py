@@ -315,6 +315,8 @@ class VideoSaver:
                 # OpenCV 的帧是 BGR 格式，需要转换为 RGB
                 rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
 
+                logger.info(f"开始保存违规视频(H.264): {filepath}, {len(rgb_frames)}帧")
+
                 iio.imwrite(
                     filepath,
                     rgb_frames,
@@ -323,16 +325,17 @@ class VideoSaver:
                     plugin='pyav'
                 )
 
-                logger.info(f"违规视频已保存(H.264): {filepath}")
+                logger.info(f"✅ 违规视频已保存(H.264): {filepath}")
 
                 # 触发AI分析
                 if self.enable_ai_analysis:
                     self._submit_for_analysis(filepath, violation_type)
 
             except Exception as e:
-                logger.error(f"异步保存违规视频失败: {e}")
+                logger.error(f"❌ 异步保存违规视频失败: {e}", exc_info=True)
 
-        thread = threading.Thread(target=save_thread, daemon=True)
+        # 改为非daemon线程,确保保存完成
+        thread = threading.Thread(target=save_thread, daemon=False)
         thread.start()
 
         return filepath  # ✅ 返回完整文件路径

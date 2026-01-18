@@ -476,30 +476,16 @@ class MultiProcessManager:
                     logger.error(f"❌ 违规视频文件未就绪(等待{waited:.1f}秒后超时): {video_path}")
                     return
 
-                # 读取视频文件
-                import cv2
-                cap = cv2.VideoCapture(video_path)
-                if not cap.isOpened():
-                    logger.error(f"❌ 无法打开违规视频文件: {video_path}")
-                    return
+                logger.info(f"✅ 违规视频文件已就绪: {video_path}")
 
-                frames = []
-                while True:
-                    ret, frame = cap.read()
-                    if not ret:
-                        break
-                    frames.append(frame)
-                cap.release()
-
-                logger.info(f"✅ 从文件读取到 {len(frames)} 帧")
-
-                # 更新事件数据
+                # 直接传递文件路径,不读取视频帧 (更高效)
+                # 存储管理器会直接上传文件,避免重复编码
                 event_data['channel_id'] = channel_id
-                event_data['frames'] = frames
+                # video_path 已经存在于 event_data 中
 
                 # 交给存储管理器处理
                 self.storage_manager.handle_violation_event(event_data)
-                logger.info(f"✅ 违规事件已提交到存储管理器")
+                logger.info(f"✅ 违规事件已提交到存储管理器(文件路径方式)")
 
     def stop_all_workers(self):
         """停止所有Worker进程"""

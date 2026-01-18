@@ -12,7 +12,10 @@
       "Bash(curl:*)",
       "Bash(python:*)",
       "Bash(taskkill:*)",
-      "Bash(ls:*)"
+      "Bash(ls:*)",
+      "Bash(netstat:*)",
+      "Read(//e/aiCode/screenFinal/**)",
+      "Bash(xargs:*)"
     ]
   }
 }
