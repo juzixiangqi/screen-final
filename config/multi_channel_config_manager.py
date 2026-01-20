@@ -111,7 +111,7 @@ class MultiChannelConfigManager:
             logger.debug("使用环境变量 MINIO_SECRET_KEY")
         if env_settings.minio_bucket_name:
             common['minio_bucket_name'] = env_settings.minio_bucket_name
-        
+
         # RabbitMQ配置
         if env_settings.rabbitmq_host:
             common['rabbitmq_host'] = env_settings.rabbitmq_host
@@ -123,11 +123,11 @@ class MultiChannelConfigManager:
         if env_settings.rabbitmq_password:
             common['rabbitmq_password'] = env_settings.rabbitmq_password
             logger.debug("使用环境变量 RABBITMQ_PASSWORD")
-        if env_settings.rabbitmq_queue:
-            common['rabbitmq_queue'] = env_settings.rabbitmq_queue
+        if env_settings.rabbitmq_exchange:
+            common['rabbitmq_exchange'] = env_settings.rabbitmq_exchange
         if env_settings.rabbitmq_virtual_host:
             common['rabbitmq_virtual_host'] = env_settings.rabbitmq_virtual_host
-        
+
         # Web服务配置
         if env_settings.web_host:
             common['web_host'] = env_settings.web_host

@@ -37,15 +37,20 @@ def test_storage_manager():
         'rabbitmq_port': 5672,
         'rabbitmq_username': 'admin',
         'rabbitmq_password': 'adminpassword',
-        'rabbitmq_queue': 'violations',
-        'rabbitmq_exchange': '',
+        'rabbitmq_exchange': 'vision.test',
         'rabbitmq_virtual_host': '/',
         'message_max_retries': 3,
         'message_retry_delay': 2
     }
 
-    # 初始化存储管理器
-    storage_manager = StorageManager(minio_config, rabbitmq_config)
+    # 初始化存储管理器(禁用AI分析以便快速测试)
+    storage_manager = StorageManager(
+        minio_config,
+        rabbitmq_config,
+        enable_ai_analysis=False,
+        ai_analysis_frames=5,
+        glm_api_key=""
+    )
 
     # 启动存储管理器
     logger.info("启动存储管理器...")

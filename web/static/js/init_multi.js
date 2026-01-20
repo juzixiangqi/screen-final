@@ -683,9 +683,8 @@ function generateSummary() {
     // 公共配置
     const commonTable = document.getElementById('common-config-table');
     commonTable.innerHTML = `
-        <tr><td>MinIO地址</td><td>${document.getElementById('minio-endpoint').value}</td></tr>
-        <tr><td>存储桶</td><td>${document.getElementById('minio-bucket').value}</td></tr>
-        <tr><td>RabbitMQ地址</td><td>${document.getElementById('rabbitmq-host').value}:${document.getElementById('rabbitmq-port').value}</td></tr>
+        <tr><td>AI智能分析</td><td>${document.getElementById('enable-ai-analysis').checked ? '启用' : '禁用'}</td></tr>
+        <tr><td>AI分析帧数</td><td>${document.getElementById('ai-analysis-frames').value}帧</td></tr>
         <tr><td>模型路径</td><td>${document.getElementById('model-path').value}</td></tr>
         <tr><td>检测置信度</td><td>${document.getElementById('detection-confidence').value}</td></tr>
         <tr><td>图像尺寸</td><td>${document.getElementById('yolo-imgsz').value}</td></tr>
@@ -788,23 +787,9 @@ async function saveConfiguration() {
             warning_light_min_frames: 3,
             web_port: 8080,
             web_host: '127.0.0.1',
-            enable_ai_analysis: true,
-            ai_analysis_frames: 5,
-            violation_rules: violationRules,
-            minio_endpoint: document.getElementById('minio-endpoint').value,
-            minio_access_key: document.getElementById('minio-access-key').value,
-            minio_secret_key: document.getElementById('minio-secret-key').value,
-            minio_bucket_name: document.getElementById('minio-bucket').value,
-            minio_secure: false,
-            rabbitmq_host: document.getElementById('rabbitmq-host').value,
-            rabbitmq_port: parseInt(document.getElementById('rabbitmq-port').value),
-            rabbitmq_username: document.getElementById('rabbitmq-username').value,
-            rabbitmq_password: document.getElementById('rabbitmq-password').value,
-            rabbitmq_queue: 'violations',
-            rabbitmq_exchange: '',
-            rabbitmq_virtual_host: '/',
-            message_max_retries: 3,
-            message_retry_delay: 2
+            enable_ai_analysis: document.getElementById('enable-ai-analysis').checked,
+            ai_analysis_frames: parseInt(document.getElementById('ai-analysis-frames').value),
+            violation_rules: violationRules
         },
         channels: enabledChannels.map(ch => {
             // 获取标注数据

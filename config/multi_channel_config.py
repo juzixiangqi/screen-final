@@ -141,25 +141,20 @@ class CommonConfig(BaseModel):
         description="违规规则配置列表"
     )
 
-    # MinIO配置 (敏感信息优先从环境变量读取)
-    minio_endpoint: str = Field(default="localhost:9000", description="MinIO服务地址")
-    minio_access_key: str = Field(default="", description="MinIO访问密钥(从环境变量SCREEN_MINIO_ACCESS_KEY读取)")
-    minio_secret_key: str = Field(default="", description="MinIO密钥(从环境变量SCREEN_MINIO_SECRET_KEY读取)")
+    # MinIO配置 (从环境变量读取,不再在配置文件中显示)
+    minio_endpoint: str = Field(default="", description="MinIO服务地址(从环境变量读取)")
+    minio_access_key: str = Field(default="", description="MinIO访问密钥(从环境变量读取)")
+    minio_secret_key: str = Field(default="", description="MinIO密钥(从环境变量读取)")
     minio_bucket_name: str = Field(default="violations", description="MinIO存储桶名称")
     minio_secure: bool = Field(default=False, description="是否使用HTTPS")
 
-    # RabbitMQ配置 (敏感信息优先从环境变量读取)
-    rabbitmq_host: str = Field(default="localhost", description="RabbitMQ主机")
+    # RabbitMQ配置 (从环境变量读取,不再在配置文件中显示)
+    rabbitmq_host: str = Field(default="", description="RabbitMQ主机(从环境变量读取)")
     rabbitmq_port: int = Field(default=5672, description="RabbitMQ端口")
-    rabbitmq_username: str = Field(default="", description="RabbitMQ用户名(从环境变量SCREEN_RABBITMQ_USERNAME读取)")
-    rabbitmq_password: str = Field(default="", description="RabbitMQ密码(从环境变量SCREEN_RABBITMQ_PASSWORD读取)")
-    rabbitmq_queue: str = Field(default="violations", description="RabbitMQ队列名称")
-    rabbitmq_exchange: str = Field(default="", description="RabbitMQ交换器(默认为空)")
-    rabbitmq_virtual_host: str = Field(default="/", description="RabbitMQ虚拟主机")
-
-    # 消息重试配置
-    message_max_retries: int = Field(default=3, description="消息发送最大重试次数")
-    message_retry_delay: int = Field(default=2, description="消息重试延迟(秒)")
+    rabbitmq_username: str = Field(default="", description="RabbitMQ用户名(从环境变量读取)")
+    rabbitmq_password: str = Field(default="", description="RabbitMQ密码(从环境变量读取)")
+    rabbitmq_exchange: str = Field(default="vision.test", description="RabbitMQ交换机名称")
+    rabbitmq_virtual_host: str = Field(default="test", description="RabbitMQ虚拟主机")
 
 
 class MultiChannelSystemConfig(BaseModel):

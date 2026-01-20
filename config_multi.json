@@ -1,0 +1,71 @@
+{
+  "common": {
+    "model_path": "models/yolov8s.pt",
+    "force_cpu": false,
+    "detection_confidence": 0.5,
+    "detection_fps": -1,
+    "yolo_imgsz": 640,
+    "enable_performance_logging": false,
+    "tracking_max_age": 30,
+    "tracking_min_hits": 3,
+    "buffer_duration": 10,
+    "max_buffer_size_mb": 500,
+    "violation_video_path": "data/violations",
+    "violation_retention_days": 30,
+    "video_codec": "H264",
+    "video_quality": 23,
+    "multi_person_threshold": 1,
+    "warning_light_min_frames": 3,
+    "web_port": 8080,
+    "web_host": "127.0.0.1",
+    "enable_ai_analysis": true,
+    "ai_analysis_frames": 5,
+    "glm_api_key": "",
+    "glm_model": "glm-4v-plus",
+    "glm_api_url": "https://open.bigmodel.cn/api/paas/v4/chat/completions",
+    "glm_timeout": 120.0,
+    "glm_max_retries": 3,
+    "violation_rules": [
+      {
+        "rule_name": "reverse_entry",
+        "enabled": true,
+        "parameters": {
+          "door_out_debounce_frames": 3,
+          "overlap_threshold": 0.9
+        }
+      }
+    ]
+  },
+  "channels": [
+    {
+      "channel_id": "channel_1",
+      "channel_name": "通道1",
+      "video_source": {
+        "type": "file",
+        "path": "E:\\aiCode\\screenFinal\\data\\video\\666.mp4"
+      },
+      "detection_area": {
+        "x1": 83,
+        "y1": 201,
+        "x2": 701,
+        "y2": 1128
+      },
+      "doors": [
+        {
+          "door_id": "door_1",
+          "door_name": "门1",
+          "door_area": {
+            "x1": 297,
+            "y1": 450,
+            "x2": 555,
+            "y2": 868
+          },
+          "warning_light_area": null
+        }
+      ],
+      "enabled": true,
+      "violation_rules": [],
+      "stream_active": true
+    }
+  ]
+}

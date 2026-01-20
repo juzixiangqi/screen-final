@@ -183,14 +183,19 @@ class MultiProcessManager:
             'rabbitmq_port': self.config.common.rabbitmq_port,
             'rabbitmq_username': self.config.common.rabbitmq_username,
             'rabbitmq_password': self.config.common.rabbitmq_password,
-            'rabbitmq_queue': self.config.common.rabbitmq_queue,
             'rabbitmq_exchange': self.config.common.rabbitmq_exchange,
             'rabbitmq_virtual_host': self.config.common.rabbitmq_virtual_host,
-            'message_max_retries': self.config.common.message_max_retries,
-            'message_retry_delay': self.config.common.message_retry_delay
+            'message_max_retries': 3,
+            'message_retry_delay': 2
         }
 
-        self.storage_manager = StorageManager(minio_config, rabbitmq_config)
+        self.storage_manager = StorageManager(
+            minio_config,
+            rabbitmq_config,
+            enable_ai_analysis=self.config.common.enable_ai_analysis,
+            ai_analysis_frames=self.config.common.ai_analysis_frames,
+            glm_api_key=self.config.common.glm_api_key
+        )
         self.storage_manager.start()
 
         logger.info(f"✅ 多进程监控引擎已启动, 运行中Worker数量: {len(self.workers)}")

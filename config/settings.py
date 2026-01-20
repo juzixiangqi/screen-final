@@ -41,15 +41,15 @@ class EnvironmentSettings(BaseSettings):
     
     # MinIO配置
     minio_endpoint: str = Field(
-        default="localhost:9000",
+        default="10.190.80.131:9000",
         description="MinIO服务地址"
     )
     minio_access_key: str = Field(
-        default="",
+        default="myminioadmin",
         description="MinIO访问密钥"
     )
     minio_secret_key: str = Field(
-        default="",
+        default="myStrongPassword123",
         description="MinIO密钥"
     )
     minio_bucket_name: str = Field(
@@ -60,10 +60,10 @@ class EnvironmentSettings(BaseSettings):
         default=False,
         description="是否使用HTTPS"
     )
-    
+
     # RabbitMQ配置
     rabbitmq_host: str = Field(
-        default="localhost",
+        default="10.190.196.147",
         description="RabbitMQ主机"
     )
     rabbitmq_port: int = Field(
@@ -71,19 +71,19 @@ class EnvironmentSettings(BaseSettings):
         description="RabbitMQ端口"
     )
     rabbitmq_username: str = Field(
-        default="",
+        default="75492617",
         description="RabbitMQ用户名"
     )
     rabbitmq_password: str = Field(
-        default="",
+        default="110919tzh",
         description="RabbitMQ密码"
     )
-    rabbitmq_queue: str = Field(
-        default="violations",
-        description="RabbitMQ队列名称"
+    rabbitmq_exchange: str = Field(
+        default="vision.test",
+        description="RabbitMQ交换机名称(fanout广播模式)"
     )
     rabbitmq_virtual_host: str = Field(
-        default="/",
+        default="test",
         description="RabbitMQ虚拟主机"
     )
     

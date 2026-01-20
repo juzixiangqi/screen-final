@@ -8,6 +8,7 @@ import os
 import tempfile
 import threading
 import time
+import asyncio
 from typing import Optional, Dict, Any
 from pathlib import Path
 from datetime import datetime
@@ -26,43 +27,58 @@ class StorageManager:
     - 管理RabbitMQ连接
     - 接收来自Worker进程的违规事件
     - 处理视频上传和消息发送
+    - AI智能分析(可选)
     """
 
-    def __init__(self, minio_config: Dict[str, Any], rabbitmq_config: Dict[str, Any]):
+    def __init__(self, minio_config: Dict[str, Any], rabbitmq_config: Dict[str, Any],
+                 enable_ai_analysis: bool = False, ai_analysis_frames: int = 5,
+                 glm_api_key: str = ""):
         """
         初始化存储管理器
 
         Args:
             minio_config: MinIO配置字典
             rabbitmq_config: RabbitMQ配置字典
+            enable_ai_analysis: 是否启用AI智能分析
+            ai_analysis_frames: AI分析提取帧数
+            glm_api_key: GLM-4 API密钥
         """
         # MinIO配置
-        self.minio_endpoint = minio_config.get('minio_endpoint', 'localhost:9000')
-        self.minio_access_key = minio_config.get('minio_access_key', 'admin')
-        self.minio_secret_key = minio_config.get('minio_secret_key', 'adminpassword')
+        self.minio_endpoint = minio_config.get('minio_endpoint', '10.190.80.131:9000')
+        self.minio_access_key = minio_config.get('minio_access_key', 'myminioadmin')
+        self.minio_secret_key = minio_config.get('minio_secret_key', 'myStrongPassword123')
         self.minio_bucket_name = minio_config.get('minio_bucket_name', 'violations')
         self.minio_secure = minio_config.get('minio_secure', False)
 
         # RabbitMQ配置
-        self.rabbitmq_host = rabbitmq_config.get('rabbitmq_host', 'localhost')
+        self.rabbitmq_host = rabbitmq_config.get('rabbitmq_host', '10.190.196.147')
         self.rabbitmq_port = rabbitmq_config.get('rabbitmq_port', 5672)
-        self.rabbitmq_username = rabbitmq_config.get('rabbitmq_username', 'admin')
-        self.rabbitmq_password = rabbitmq_config.get('rabbitmq_password', 'adminpassword')
-        self.rabbitmq_queue = rabbitmq_config.get('rabbitmq_queue', 'violations')
-        self.rabbitmq_exchange = rabbitmq_config.get('rabbitmq_exchange', '')
-        self.rabbitmq_virtual_host = rabbitmq_config.get('rabbitmq_virtual_host', '/')
+        self.rabbitmq_username = rabbitmq_config.get('rabbitmq_username', '75492617')
+        self.rabbitmq_password = rabbitmq_config.get('rabbitmq_password', '110919tzh')
+        self.rabbitmq_exchange = rabbitmq_config.get('rabbitmq_exchange', 'vision.test')
+        self.rabbitmq_virtual_host = rabbitmq_config.get('rabbitmq_virtual_host', 'test')
         self.message_max_retries = rabbitmq_config.get('message_max_retries', 3)
         self.message_retry_delay = rabbitmq_config.get('message_retry_delay', 2)
+
+        # AI分析配置
+        self.enable_ai_analysis = enable_ai_analysis
+        self.ai_analysis_frames = ai_analysis_frames
+        self.glm_api_key = glm_api_key
 
         # 存储管理器实例
         self.minio_manager: Optional['MinIOStorageManager'] = None
         self.rabbitmq_publisher: Optional['RabbitMQPublisher'] = None
+        self.glm_analyzer: Optional['GLMVideoAnalyzer'] = None
 
         # 违规视频临时存储目录
         self.temp_video_dir = tempfile.mkdtemp(prefix='violation_videos_')
 
         # 线程锁
         self._lock = threading.Lock()
+
+        # AI分析线程管理
+        self._analysis_threads: list[threading.Thread] = []
+        self._stop_flag = threading.Event()  # 用于优雅停止的标志
 
         logger.info("存储管理器初始化完成")
 
@@ -98,7 +114,6 @@ class StorageManager:
                 port=self.rabbitmq_port,
                 username=self.rabbitmq_username,
                 password=self.rabbitmq_password,
-                queue=self.rabbitmq_queue,
                 virtual_host=self.rabbitmq_virtual_host,
                 exchange=self.rabbitmq_exchange,
                 max_retries=self.message_max_retries,
@@ -108,6 +123,21 @@ class StorageManager:
 
             if not self.rabbitmq_publisher.connect():
                 logger.warning("RabbitMQ连接失败,系统将降级运行(不发送消息)")
+
+            # 3. 初始化AI分析器(可选)
+            if self.enable_ai_analysis and self.glm_api_key:
+                logger.info("初始化GLM-4 AI分析器...")
+                from core.ai_video_analyzer import GLMVideoAnalyzer
+
+                self.glm_analyzer = GLMVideoAnalyzer(
+                    api_key=self.glm_api_key,
+                    model="glm-4v-plus",
+                    timeout=120.0,
+                    max_retries=3
+                )
+                logger.info("✅ GLM-4 AI分析器初始化完成")
+            elif self.enable_ai_analysis and not self.glm_api_key:
+                logger.warning("AI分析已启用但未配置GLM_API_KEY,跳过AI分析")
 
             logger.info("✅ 存储管理器启动完成")
             return True
@@ -188,24 +218,43 @@ class StorageManager:
                 else:
                     logger.warning(f"⚠️ MinIO未连接,跳过上传")
 
-                # 发送RabbitMQ消息
+                # 发送RabbitMQ消息(第一次:基础违规信息,不含AI分析)
                 if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
                     message_data = {
                         'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
                         'channel_id': channel_id,
                         'door_id': door_id,
                         'violation_type': violation_type,
-                        'timestamp': datetime.fromtimestamp(event_timestamp).isoformat(),
+                        'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
                         'video_url': video_url,
                         'video_path': temp_video_path if video_url is None else None,
                         'frame_count': len(frames) if frames else 0,
-                        'fps': fps
+                        'fps': fps,
+                        'message_type': 'violation_detected'  # 标识消息类型
                     }
 
                     self.rabbitmq_publisher.publish_violation_message(message_data)
-                    logger.info(f"✅ RabbitMQ消息已发送: {message_data['violation_id']}")
+                    logger.info(f"✅ RabbitMQ违规消息已发送(第一次): {message_data['violation_id']}")
                 else:
                     logger.warning(f"⚠️ RabbitMQ未连接,跳过消息发送")
+
+                # AI智能分析(异步,不阻塞主流程)
+                if self.enable_ai_analysis and self.glm_analyzer and temp_video_path and not self._stop_flag.is_set():
+                    logger.info(f"🧠 开始AI智能分析: {temp_video_path}")
+                    # 在后台线程中执行AI分析
+                    analysis_thread = threading.Thread(
+                        target=self._run_ai_analysis,
+                        args=(channel_id, door_id, violation_type, temp_video_path, event_timestamp, video_url),
+                        daemon=False  # 改为非daemon线程,确保可以完成
+                    )
+                    with self._lock:
+                        self._analysis_threads.append(analysis_thread)
+                    analysis_thread.start()
+                else:
+                    if self.enable_ai_analysis and self._stop_flag.is_set():
+                        logger.warning("⚠️ 存储管理器正在停止,跳过AI分析")
+                    elif self.enable_ai_analysis:
+                        logger.debug("AI分析已启用但分析器未初始化,跳过AI分析")
 
                 # 注意: 不删除Worker保存的原始视频文件
                 # 只删除我们临时创建的文件(如果有)
@@ -220,6 +269,91 @@ class StorageManager:
         except Exception as e:
             logger.error(f"❌ 处理违规事件失败: {e}", exc_info=True)
             return False
+
+    def _run_ai_analysis(self, channel_id: str, door_id: str, violation_type: str,
+                        video_path: str, event_timestamp: float, video_url: Optional[str]):
+        """
+        在后台线程中运行AI分析
+
+        Args:
+            channel_id: 通道ID
+            door_id: 门ID
+            violation_type: 违规类型
+            video_path: 视频文件路径
+            event_timestamp: 事件时间戳
+            video_url: MinIO视频URL
+        """
+        try:
+            # 检查是否已停止
+            if self._stop_flag.is_set():
+                logger.warning("⚠️ 存储管理器已停止,取消AI分析")
+                return
+
+            # 使用同步版本的分析
+            result = self.glm_analyzer.analyze_video_sync(
+                video_path=video_path,
+                violation_type=violation_type,
+                num_frames=self.ai_analysis_frames
+            )
+
+            # 再次检查是否已停止
+            if self._stop_flag.is_set():
+                logger.warning("⚠️ 存储管理器已停止,取消发送AI分析结果")
+                return
+
+            # 发送第二次消息:AI分析结果
+            if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+                ai_message_data = {
+                    'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
+                    'channel_id': channel_id,
+                    'door_id': door_id,
+                    'violation_type': violation_type,
+                    'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
+                    'video_url': video_url,
+                    'ai_analysis': {
+                        'is_violation': result.get('is_violation', True),
+                        'analysis_result': result.get('analysis_result', ''),
+                        'confidence': result.get('confidence', '中'),
+                        'model': result.get('model', 'glm-4v-plus'),
+                        'analysis_timestamp': result.get('timestamp', ''),
+                        'frames_analyzed': result.get('frames_analyzed', self.ai_analysis_frames)
+                    },
+                    'message_type': 'ai_analysis_completed'  # 标识消息类型为AI分析完成
+                }
+
+                self.rabbitmq_publisher.publish_violation_message(ai_message_data)
+                logger.info(f"✅ RabbitMQ AI分析消息已发送(第二次): {ai_message_data['violation_id']}")
+                logger.info(f"🧠 AI分析结果: {result.get('analysis_result', 'N/A')}")
+            else:
+                logger.warning(f"⚠️ RabbitMQ未连接,无法发送AI分析结果")
+
+        except Exception as e:
+            logger.error(f"❌ AI分析失败: {e}", exc_info=True)
+
+            # 发送AI分析失败消息(如果未停止)
+            if not self._stop_flag.is_set() and self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+                ai_message_data = {
+                    'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
+                    'channel_id': channel_id,
+                    'door_id': door_id,
+                    'violation_type': violation_type,
+                    'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
+                    'video_url': video_url,
+                    'ai_analysis': {
+                        'is_violation': True,  # 分析失败时默认保留违规
+                        'analysis_result': f"AI分析失败: {str(e)}",
+                        'confidence': "低",
+                        'error': str(e)
+                    },
+                    'message_type': 'ai_analysis_completed'
+                }
+                self.rabbitmq_publisher.publish_violation_message(ai_message_data)
+        finally:
+            # 从活跃线程列表中移除自己
+            with self._lock:
+                current_thread = threading.current_thread()
+                if current_thread in self._analysis_threads:
+                    self._analysis_threads.remove(current_thread)
 
     def _save_video_to_temp(self, frames: list, fps: float, door_id: str,
                            violation_type: str) -> Optional[str]:
@@ -305,6 +439,30 @@ class StorageManager:
     def stop(self):
         """停止存储管理器"""
         logger.info("停止存储管理器...")
+
+        # 设置停止标志,阻止新的AI分析任务
+        self._stop_flag.set()
+
+        # 等待所有活跃的AI分析线程完成(最多等待120秒)
+        active_threads = []
+        with self._lock:
+            active_threads = self._analysis_threads.copy()
+
+        if active_threads:
+            logger.info(f"⏳ 等待 {len(active_threads)} 个AI分析线程完成...")
+
+            for i, thread in enumerate(active_threads, 1):
+                if thread.is_alive():
+                    logger.info(f"等待AI分析线程 {i}/{len(active_threads)} 完成...")
+                    thread.join(timeout=30.0)  # 每个线程最多等待30秒
+                    if thread.is_alive():
+                        logger.warning(f"⚠️ AI分析线程 {i}/{len(active_threads)} 未能在超时前完成")
+                    else:
+                        logger.info(f"✅ AI分析线程 {i}/{len(active_threads)} 已完成")
+
+        # 清空线程列表
+        with self._lock:
+            self._analysis_threads.clear()
 
         # 关闭RabbitMQ连接
         if self.rabbitmq_publisher:

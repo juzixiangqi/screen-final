@@ -20,7 +20,7 @@ class RabbitMQPublisher:
     """RabbitMQ消息发布器 - 支持同步和异步发送"""
 
     def __init__(self, host: str, port: int, username: str, password: str,
-                 queue: str, virtual_host: str = "/", exchange: str = "",
+                 virtual_host: str = "/", exchange: str = "vision.test",
                  max_retries: int = 3, retry_delay: int = 2, enable_async: bool = True):
         """
         初始化RabbitMQ发布器
@@ -30,9 +30,8 @@ class RabbitMQPublisher:
             port: RabbitMQ端口
             username: 用户名
             password: 密钥
-            queue: 队列名称
             virtual_host: 虚拟主机
-            exchange: 交换器名称(默认为空,使用默认交换器)
+            exchange: 交换器名称(默认为vision.test,使用fanout广播模式)
             max_retries: 最大重试次数
             retry_delay: 重试延迟(秒)
             enable_async: 是否启用异步发送(默认True)
@@ -41,7 +40,6 @@ class RabbitMQPublisher:
         self.port = port
         self.username = username
         self.password = password
-        self.queue = queue
         self.virtual_host = virtual_host
         self.exchange = exchange
         self.max_retries = max_retries
@@ -82,12 +80,17 @@ class RabbitMQPublisher:
             self._connection = pika.BlockingConnection(parameters)
             self._channel = self._connection.channel()
 
-            # 声明队列(如果不存在则创建)
-            self._channel.queue_declare(queue=self.queue, durable=True)
+            # 声明交换机(fanout广播模式)
+            self._channel.exchange_declare(
+                exchange=self.exchange,
+                exchange_type='fanout',
+                durable=True
+            )
 
             self._connected = True
             logger.info(f"成功连接到RabbitMQ服务器: {self.host}:{self.port}")
-            logger.info(f"队列名称: {self.queue}")
+            logger.info(f"虚拟主机: {self.virtual_host}")
+            logger.info(f"交换机名称: {self.exchange} (fanout广播模式)")
 
             # 如果启用异步,启动后台工作线程
             if self.enable_async and self._worker_thread is None:
@@ -152,7 +155,7 @@ class RabbitMQPublisher:
 
     def _send_sync(self, violation_data: Dict[str, Any]) -> bool:
         """
-        同步发送违规消息到队列 (带重试)
+        同步发送违规消息到交换机 (带重试)
 
         Args:
             violation_data: 违规数据字典,包含:
@@ -187,14 +190,15 @@ class RabbitMQPublisher:
                     content_type='application/json'
                 )
 
+                # fanout交换机不需要routing_key
                 self._channel.basic_publish(
                     exchange=self.exchange,
-                    routing_key=self.queue,
+                    routing_key='',  # fanout交换机忽略routing_key
                     body=message,
                     properties=properties
                 )
 
-                logger.info(f"成功发送违规消息到RabbitMQ: {violation_data.get('violation_id')}")
+                logger.info(f"成功发送违规消息到RabbitMQ交换机: {violation_data.get('violation_id')}")
                 return True
 
             except Exception as e:

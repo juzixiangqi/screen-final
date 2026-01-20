@@ -309,50 +309,28 @@
         <div class="step" id="step1">
             <div class="step-title">步骤 1: 配置公共参数</div>
             <div class="instruction">
-                💡 公共配置将应用于所有通道,包括模型路径、检测参数、MinIO和RabbitMQ连接等
+                💡 公共配置将应用于所有通道,包括模型路径、检测参数等。MinIO和RabbitMQ配置请通过环境变量设置。
             </div>
 
-            <div class="grid-2">
-                <!-- 存储配置 -->
-                <div class="config-section">
-                    <h4>📦 MinIO对象存储</h4>
-                    <div class="form-group">
-                        <label>MinIO服务地址:</label>
-                        <input type="text" id="minio-endpoint" value="localhost:9000" placeholder="localhost:9000">
-                    </div>
-                    <div class="form-group">
-                        <label>访问密钥:</label>
-                        <input type="text" id="minio-access-key" value="admin">
-                    </div>
-                    <div class="form-group">
-                        <label>密钥:</label>
-                        <input type="password" id="minio-secret-key" value="adminpassword">
-                    </div>
-                    <div class="form-group">
-                        <label>存储桶名称:</label>
-                        <input type="text" id="minio-bucket" value="violations">
-                    </div>
+            <!-- AI分析配置 -->
+            <div class="config-section">
+                <h4>🧠 AI智能分析</h4>
+                <div class="form-group">
+                    <label>
+                        <input type="checkbox" id="enable-ai-analysis" checked style="width: auto; margin-right: 8px;">
+                        启用AI智能分析 (使用GLM-4大模型对违规视频进行二次分析)
+                    </label>
+                    <small style="color: #999; display: block; margin-top: 5px;">
+                        启用后,违规视频将通过GLM-4大模型进行智能分析,判断是否真的违规或误报。需要配置GLM_API_KEY环境变量。
+                    </small>
                 </div>
-
-                <!-- 消息队列配置 -->
-                <div class="config-section">
-                    <h4>📨 RabbitMQ消息队列</h4>
-                    <div class="form-group">
-                        <label>RabbitMQ主机:</label>
-                        <input type="text" id="rabbitmq-host" value="localhost">
-                    </div>
-                    <div class="form-group">
-                        <label>端口:</label>
-                        <input type="number" id="rabbitmq-port" value="5672">
-                    </div>
-                    <div class="form-group">
-                        <label>用户名:</label>
-                        <input type="text" id="rabbitmq-username" value="admin">
-                    </div>
-                    <div class="form-group">
-                        <label>密码:</label>
-                        <input type="password" id="rabbitmq-password" value="adminpassword">
-                    </div>
+                <div class="form-group">
+                    <label>AI分析帧数:</label>
+                    <select id="ai-analysis-frames">
+                        <option value="3">3帧 (快速)</option>
+                        <option value="5" selected>5帧 (推荐)</option>
+                        <option value="10">10帧 (详细)</option>
+                    </select>
                 </div>
             </div>
 
