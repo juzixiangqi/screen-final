@@ -407,7 +407,8 @@ class MultiProcessManager:
         while self.is_running:
             try:
                 # 从所有IPC队列获取状态报告
-                for channel_id, ipc in self.ipc_handlers.items():
+                # 🔧 修复: 使用list()创建副本,避免迭代时字典大小改变
+                for channel_id, ipc in list(self.ipc_handlers.items()):
                     # 非阻塞获取所有待处理消息
                     msg_count = 0
                     while True:
