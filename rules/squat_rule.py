@@ -46,6 +46,12 @@ class SquatRule(BaseViolationRule):
             'event_triggered': False
         }
 
+    def requires_door_area(self) -> bool:
+        """
+        Squat规则不需要门区域，是全局规则
+        """
+        return False
+
     def get_rule_description(self) -> str:
         """获取规则描述"""
         return f"违规动作规则：检测到squat动作时触发违规，状态持续{self.duration_seconds}秒"

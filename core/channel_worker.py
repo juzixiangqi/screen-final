@@ -384,8 +384,26 @@ class ChannelWorker(multiprocessing.Process):
             timestamp_to_use = video_timestamp if video_timestamp > 0 else time.time()
 
             # 5. 违规检测
-            # 为每个门构建context并检测违规
+            # 违规检测分为两部分:
+            # - 全局规则(如squat): 不依赖门区域
+            # - 门相关规则(如multi_person): 依赖门区域
             violations = []
+
+            # 5.1 全局规则检测(不需要门区域)
+            global_context = {
+                'door_id': self.channel_id,  # 使用channel_id作为door_id
+                'channel_id': self.channel_id,
+                'detections': detections,
+                'tracked_objects': tracked_objects,
+                'door_area': None,  # 全局规则不需要门区域
+                'warning_light_area': None,
+                'frame': frame,
+                'frame_timestamp': timestamp_to_use
+            }
+            global_violations = self.violation_detector.check_global_violations(global_context)
+            violations.extend(global_violations)
+
+            # 5.2 门相关规则检测(需要门区域)
             for door_config in self.channel_config.doors:
                 door_id = door_config.door_id
                 door_area = (
@@ -396,6 +414,7 @@ class ChannelWorker(multiprocessing.Process):
                 ) if door_config.door_area else None
 
                 if not door_area:
+                    logger.info(f"门 {door_id} 未配置区域，跳过门相关规则检测")
                     continue
 
                 context = {
@@ -409,8 +428,8 @@ class ChannelWorker(multiprocessing.Process):
                     'frame_timestamp': timestamp_to_use  # 使用视频时间戳
                 }
 
-                # 检测违规
-                door_violations = self.violation_detector.check_violations(context)
+                # 检测违规(仅检测门相关规则)
+                door_violations = self.violation_detector.check_door_violations(context)
                 violations.extend(door_violations)
 
             # 6. 处理违规事件

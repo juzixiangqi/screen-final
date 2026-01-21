@@ -138,6 +138,84 @@ class ViolationDetector:
 
         return violations
 
+    def check_global_violations(self, context: Dict[str, Any]) -> List[ViolationEvent]:
+        """
+        检测全局违规(不需要门区域的规则，如squat)
+
+        Args:
+            context: 检查上下文
+
+        Returns:
+            违规事件列表
+        """
+        violations = []
+        door_id = context.get('door_id', 'unknown')
+        detections = context.get('detections', [])
+
+        # 只检测不需要门区域的规则
+        global_rules = [r for r in self.rules if r.is_enabled() and not r.requires_door_area()]
+
+        if global_rules:
+            global_rule_names = [r.rule_name for r in global_rules]
+            if len(detections) > 0:
+                detected_classes = [d.class_name for d in detections]
+                logger.info(f"[全局违规检测] door_id={door_id}, 全局规则={global_rule_names}, 检测类别={detected_classes}")
+
+        for rule in global_rules:
+            try:
+                logger.debug(f"[全局违规检测] 调用规则: {rule.rule_name}")
+                violation = rule.check_violation(context)
+                if violation:
+                    violations.append(violation)
+                    self.violation_history.append(violation)
+                    logger.warning(
+                        f"✅ [全局违规] 检测到违规: {violation.violation_type} - "
+                        f"{violation.details.get('description', '')}"
+                    )
+            except Exception as e:
+                logger.error(f"❌ [全局违规] 规则 {rule.rule_name} 检查异常: {e}", exc_info=True)
+
+        return violations
+
+    def check_door_violations(self, context: Dict[str, Any]) -> List[ViolationEvent]:
+        """
+        检测门相关违规(需要门区域的规则，如multi_person)
+
+        Args:
+            context: 检查上下文，必须包含door_area
+
+        Returns:
+            违规事件列表
+        """
+        violations = []
+        door_id = context.get('door_id', 'unknown')
+        detections = context.get('detections', [])
+
+        # 只检测需要门区域的规则
+        door_rules = [r for r in self.rules if r.is_enabled() and r.requires_door_area()]
+
+        if door_rules:
+            door_rule_names = [r.rule_name for r in door_rules]
+            if len(detections) > 0:
+                detected_classes = [d.class_name for d in detections]
+                logger.info(f"[门违规检测] door_id={door_id}, 门规则={door_rule_names}, 检测类别={detected_classes}")
+
+        for rule in door_rules:
+            try:
+                logger.debug(f"[门违规检测] 调用规则: {rule.rule_name}")
+                violation = rule.check_violation(context)
+                if violation:
+                    violations.append(violation)
+                    self.violation_history.append(violation)
+                    logger.warning(
+                        f"✅ [门违规] 检测到违规: {violation.violation_type} - "
+                        f"{violation.details.get('description', '')}"
+                    )
+            except Exception as e:
+                logger.error(f"❌ [门违规] 规则 {rule.rule_name} 检查异常: {e}", exc_info=True)
+
+        return violations
+
     def detect_violations(self, door_id: str, detections: List[DetectionResult],
                          door_tracker, door_area: tuple, warning_light_area: tuple) -> List[ViolationEvent]:
         """

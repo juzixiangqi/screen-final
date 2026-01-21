@@ -78,12 +78,23 @@ class BaseViolationRule(ABC):
     def is_enabled(self) -> bool:
         """
         判断规则是否启用
-        
+
         Returns:
-            是否启用
+            True表示启用，False表示禁用
         """
         return self.enabled
-    
+
+    def requires_door_area(self) -> bool:
+        """
+        判断规则是否需要门区域
+
+        Returns:
+            True表示需要门区域(如multi_person规则)
+            False表示不需要门区域(如squat规则)
+        """
+        # 默认返回True，子类可以覆盖
+        return True
+
     def set_enabled(self, enabled: bool) -> None:
         """
         设置规则启用状态
