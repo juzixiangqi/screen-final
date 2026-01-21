@@ -110,21 +110,31 @@ class ViolationDetector:
             违规事件列表
         """
         violations = []
+        door_id = context.get('door_id', 'unknown')
+        detections = context.get('detections', [])
+
+        # 🔍 调试日志: 显示所有启用的规则
+        enabled_rules = [r.rule_name for r in self.rules if r.is_enabled()]
+        if enabled_rules and len(detections) > 0:
+            # 只在有检测结果时打印，避免日志过多
+            detected_classes = [d.class_name for d in detections]
+            logger.info(f"[违规检测器] door_id={door_id}, 启用的规则={enabled_rules}, 检测到的类别={detected_classes}")
 
         # 遍历所有启用的规则进行检查
         for rule in self.rules:
             if rule.is_enabled():
                 try:
+                    logger.debug(f"[违规检测器] 调用规则: {rule.rule_name}")
                     violation = rule.check_violation(context)
                     if violation:
                         violations.append(violation)
                         self.violation_history.append(violation)
                         logger.warning(
-                            f"检测到违规: {violation.violation_type} - "
+                            f"✅ 检测到违规: {violation.violation_type} - "
                             f"{violation.details.get('description', '')}"
                         )
                 except Exception as e:
-                    logger.error(f"规则 {rule.rule_name} 检查异常: {e}", exc_info=True)
+                    logger.error(f"❌ 规则 {rule.rule_name} 检查异常: {e}", exc_info=True)
 
         return violations
 
