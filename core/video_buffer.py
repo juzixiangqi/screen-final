@@ -294,6 +294,12 @@ class VideoSaver:
             logger.warning("没有帧可保存")
             return None
 
+        # 🔍 诊断日志: 记录关键参数
+        logger.info(f"🎬 [视频保存] 准备保存违规视频")
+        logger.info(f"📊 [视频保存] door_id={door_id}, violation_type={violation_type}")
+        logger.info(f"🎞️ [视频保存] 帧数={len(frames)}, fps={fps}")
+        logger.info(f"📐 [视频保存] 第一帧尺寸={frames[0][0].shape if frames else 'N/A'}")
+
         # 预生成文件名
         violation_prefix_map = {
             'multi_person': 'MP',
@@ -307,16 +313,21 @@ class VideoSaver:
         filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
         filepath = os.path.join(self.output_path, filename)
 
+        logger.info(f"📁 [视频保存] 输出路径: {filepath}")
+
         def save_thread():
             try:
                 import imageio.v3 as iio
+                import time
 
                 # 使用 imageio + ffmpeg 保存 H.264 编码视频
                 # OpenCV 的帧是 BGR 格式，需要转换为 RGB
                 rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
 
-                logger.info(f"开始保存违规视频(H.264): {filepath}, {len(rgb_frames)}帧")
+                logger.info(f"🎥 [视频保存] 开始编码: {filepath}")
+                logger.info(f"⚙️ [视频保存] 编码参数: fps={fps}, codec=libx264, frames={len(rgb_frames)}")
 
+                save_start = time.time()
                 iio.imwrite(
                     filepath,
                     rgb_frames,
@@ -324,15 +335,24 @@ class VideoSaver:
                     codec='libx264',
                     plugin='pyav'
                 )
+                save_time = time.time() - save_start
 
-                logger.info(f"✅ 违规视频已保存(H.264): {filepath}")
+                # 检查保存后的文件大小
+                if os.path.exists(filepath):
+                    file_size = os.path.getsize(filepath) / (1024 * 1024)
+                    logger.info(f"✅ [视频保存] 视频保存成功: {filepath}")
+                    logger.info(f"⏱️ [视频保存] 编码耗时: {save_time:.2f}秒")
+                    logger.info(f"📦 [视频保存] 文件大小: {file_size:.2f}MB")
+                else:
+                    logger.error(f"❌ [视频保存] 文件未生成: {filepath}")
+                    return
 
                 # 触发AI分析
                 if self.enable_ai_analysis:
                     self._submit_for_analysis(filepath, violation_type)
 
             except Exception as e:
-                logger.error(f"❌ 异步保存违规视频失败: {e}", exc_info=True)
+                logger.error(f"❌ [视频保存] 异步保存失败: {e}", exc_info=True)
 
         # 改为非daemon线程,确保保存完成
         thread = threading.Thread(target=save_thread, daemon=False)

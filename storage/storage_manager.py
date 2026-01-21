@@ -422,18 +422,39 @@ class StorageManager:
             # 生成对象名
             object_name = f"{metadata.get('channel_id', 'unknown')}/{Path(video_path).name}"
 
+            # 🔍 诊断日志: 检查文件信息
+            if not os.path.exists(video_path):
+                logger.error(f"❌ [MinIO上传] 视频文件不存在: {video_path}")
+                return None
+
+            file_size = os.path.getsize(video_path)
+            file_size_mb = file_size / (1024 * 1024)
+            logger.info(f"📁 [MinIO上传] 准备上传: {video_path}")
+            logger.info(f"📊 [MinIO上传] 文件大小: {file_size_mb:.2f}MB ({file_size} bytes)")
+            logger.info(f"🎯 [MinIO上传] 对象名: {object_name}")
+
             # 使用fput_object直接上传文件(更高效)
+            # ⚠️ 关键修复: 必须设置content_type='video/mp4'，否则浏览器无法正确识别
+            from minio.helpers import ObjectWriteOptions
+            from datetime import timedelta
+
+            upload_start = time.time()
             self.minio_manager._client.fput_object(
                 bucket_name=self.minio_bucket_name,
                 object_name=object_name,
-                file_path=video_path
+                file_path=video_path,
+                content_type='video/mp4'  # ✅ 设置正确的Content-Type
             )
+            upload_time = time.time() - upload_start
 
-            logger.info(f"视频已上传到MinIO: {object_name}")
+            logger.info(f"✅ [MinIO上传] 上传成功: {object_name}")
+            logger.info(f"⏱️ [MinIO上传] 上传耗时: {upload_time:.2f}秒")
+            logger.info(f"📦 [MinIO上传] Content-Type: video/mp4")
+
             return object_name
 
         except Exception as e:
-            logger.error(f"上传MinIO失败: {e}", exc_info=True)
+            logger.error(f"❌ [MinIO上传] 上传失败: {e}", exc_info=True)
             return None
 
     def stop(self):
