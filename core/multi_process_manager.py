@@ -276,7 +276,11 @@ class MultiProcessManager:
                 # 检查所有Worker
                 for channel_id, worker in list(self.workers.items()):
                     if not worker.is_alive():
-                        # 检查是否是正常结束（视频播放完毕）
+                        # 🔧 重要修复: 在判断是否崩溃之前,先尝试读取所有待处理的IPC消息
+                        # 这可以避免因线程时序问题导致的误判(视频结束时Worker发送VIDEO_FINISHED后立即退出)
+                        self._try_drain_ipc_messages(channel_id)
+
+                        # 再次检查是否是正常结束（视频播放完毕）
                         if channel_id in self._finished_channels:
                             logger.info(f"Worker正常结束: {channel_id} (视频播放完毕)")
                             # 清理该通道，不重启
@@ -292,6 +296,48 @@ class MultiProcessManager:
                 logger.error(f"监控线程异常: {e}", exc_info=True)
 
         logger.info("进程监控线程已退出")
+
+    def _try_drain_ipc_messages(self, channel_id: str):
+        """
+        尝试读取并处理指定通道的所有待处理IPC消息
+
+        用于解决线程时序问题:
+        - Worker在视频结束时发送VIDEO_FINISHED消息后立即退出
+        - 监控线程检测到Worker退出时,状态收集线程可能还没处理消息
+        - 导致误判为崩溃并重启Worker
+
+        Args:
+            channel_id: 通道ID
+        """
+        ipc = self.ipc_handlers.get(channel_id)
+        if not ipc:
+            return
+
+        try:
+            # 非阻塞读取所有待处理消息
+            message_count = 0
+            while True:
+                try:
+                    report = ipc.get_status_report(timeout=0.01)  # 10ms超时
+                    if report is None:
+                        break
+
+                    message_count += 1
+                    msg_type = report.get('type')
+
+                    logger.info(f"📨 [drain] 从 {channel_id} 读取消息: {msg_type}")
+
+                    # 处理消息(使用相同的处理逻辑)
+                    self._process_status_report(report)
+
+                except Empty:
+                    break
+
+            if message_count > 0:
+                logger.info(f"✅ [drain] 从 {channel_id} 处理了 {message_count} 条待处理消息")
+
+        except Exception as e:
+            logger.warning(f"读取待处理IPC消息失败: {channel_id}, 错误: {e}")
 
     def _cleanup_finished_channel(self, channel_id: str):
         """
