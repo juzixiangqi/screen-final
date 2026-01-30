@@ -11,6 +11,7 @@ from rules.warning_light_rule import WarningLightRule
 from rules.person_in_area_rule import PersonInAreaRule
 from rules.squat_rule import SquatRule
 from rules.reverse_entry_rule import ReverseEntryRule
+from rules.prohibited_label_rule import ProhibitedLabelRule
 from core.detector import DetectionResult
 from core.tracker import ObjectTracker
 
@@ -76,6 +77,11 @@ class ViolationDetector:
 
             elif rule_name == 'reverse_entry':
                 rule = ReverseEntryRule(enabled=enabled, parameters=parameters)
+                self.rules.append(rule)
+                logger.info(f"加载规则: {rule.get_rule_description()}")
+
+            elif rule_name == 'prohibited_label':
+                rule = ProhibitedLabelRule(enabled=enabled, parameters=parameters)
                 self.rules.append(rule)
                 logger.info(f"加载规则: {rule.get_rule_description()}")
 

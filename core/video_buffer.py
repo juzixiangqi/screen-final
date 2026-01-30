@@ -237,17 +237,13 @@ class VideoSaver:
 
         try:
             import imageio.v3 as iio
-            
-            # 违规类型标识映射
-            violation_prefix_map = {
-                'multi_person': 'MP',
-                'warning_light': 'WL',
-                'squat': 'SQ',
-                'person_in_area': 'PA',
-                'mixed': 'MX'
-            }
 
-            violation_prefix = violation_prefix_map.get(violation_type, 'VI')
+            # ✅ 使用统一的违规类型管理器获取文件名前缀
+            from rules.violation_types import get_violation_type_manager
+
+            violation_type_manager = get_violation_type_manager()
+            violation_prefix = violation_type_manager.get_code_prefix(violation_type)
+
             timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
             filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
             filepath = os.path.join(self.output_path, filename)
@@ -300,15 +296,12 @@ class VideoSaver:
         logger.info(f"🎞️ [视频保存] 帧数={len(frames)}, fps={fps}")
         logger.info(f"📐 [视频保存] 第一帧尺寸={frames[0][0].shape if frames else 'N/A'}")
 
-        # 预生成文件名
-        violation_prefix_map = {
-            'multi_person': 'MP',
-            'warning_light': 'WL',
-            'squat': 'SQ',
-            'person_in_area': 'PA',
-            'mixed': 'MX'
-        }
-        violation_prefix = violation_prefix_map.get(violation_type, 'VI')
+        # ✅ 使用统一的违规类型管理器获取文件名前缀
+        from rules.violation_types import get_violation_type_manager
+
+        violation_type_manager = get_violation_type_manager()
+        violation_prefix = violation_type_manager.get_code_prefix(violation_type)
+
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
         filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
         filepath = os.path.join(self.output_path, filename)
