@@ -14,6 +14,7 @@ logger = logging.getLogger(__name__)
 
 class DoorState(Enum):
     """门状态枚举"""
+
     CLOSED = "closed"
     OPEN = "open"
 
@@ -21,7 +22,9 @@ class DoorState(Enum):
 class MultiPersonRule(BaseViolationRule):
     """多人通行违规规则"""
 
-    def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None
+    ):
         """
         初始化多人通行规则
 
@@ -30,7 +33,7 @@ class MultiPersonRule(BaseViolationRule):
             parameters: 规则参数，应包含threshold（人数阈值）
         """
         super().__init__("multi_person", enabled, parameters)
-        self.threshold = self.parameters.get('threshold', 1)
+        self.threshold = self.parameters.get("threshold", 1)
 
         # 门状态管理
         self.door_states: Dict[str, DoorState] = {}  # door_id -> DoorState
@@ -40,7 +43,9 @@ class MultiPersonRule(BaseViolationRule):
         self.door_persons: Dict[str, Set[int]] = {}  # door_id -> set of person_ids
 
         # 门开启时的人员快照
-        self.door_open_persons: Dict[str, Set[int]] = {}  # door_id -> 人员ID集合(门开启时)
+        self.door_open_persons: Dict[
+            str, Set[int]
+        ] = {}  # door_id -> 人员ID集合(门开启时)
 
         # 上一次通行记录(用于违规判定)
         self.last_passing_counts: Dict[str, int] = {}  # door_id -> passing_count
@@ -66,7 +71,9 @@ class MultiPersonRule(BaseViolationRule):
 
         # ============ 重新设计的进入判断数据结构 ============
         # 固定的门关闭时人员ID集合(在门开启时固定)
-        self._fixed_close_persons: Dict[str, Set[int]] = {}  # door_id -> 固定的人员ID集合
+        self._fixed_close_persons: Dict[
+            str, Set[int]
+        ] = {}  # door_id -> 固定的人员ID集合
         # 队列: 保存最近2次固定的ID集合 [上一次固定, 本次固定]
         self._fixed_close_persons_queue: Dict[str, List[Set[int]]] = {}
 
@@ -91,10 +98,10 @@ class MultiPersonRule(BaseViolationRule):
         if not self.enabled:
             return None
 
-        door_id = context.get('door_id')
-        door_is_open = context.get('door_is_open', False)
-        detections = context.get('detections', [])
-        door_area = context.get('door_area')  # 获取门区域
+        door_id = context.get("door_id")
+        door_is_open = context.get("door_is_open", False)
+        detections = context.get("detections", [])
+        door_area = context.get("door_area")  # 获取门区域
 
         # 初始化门状态
         if door_id not in self.door_states:
@@ -119,7 +126,10 @@ class MultiPersonRule(BaseViolationRule):
                 # 门从开启变为关闭
                 violation = self._handle_door_close(door_id, context)
                 # 门关闭时清除临时违规记录
-                if hasattr(self, '_pending_violations') and door_id in self._pending_violations:
+                if (
+                    hasattr(self, "_pending_violations")
+                    and door_id in self._pending_violations
+                ):
                     del self._pending_violations[door_id]
                 return violation
 
@@ -127,7 +137,10 @@ class MultiPersonRule(BaseViolationRule):
         if new_state == DoorState.OPEN:
             self._check_persons_passing(door_id, detections, door_area)
             # 检查是否有待返回的违规事件
-            if hasattr(self, '_pending_violations') and door_id in self._pending_violations:
+            if (
+                hasattr(self, "_pending_violations")
+                and door_id in self._pending_violations
+            ):
                 violation = self._pending_violations[door_id]
                 # 返回后清除，避免重复返回
                 del self._pending_violations[door_id]
@@ -140,7 +153,9 @@ class MultiPersonRule(BaseViolationRule):
 
         return None
 
-    def _update_person_door_mapping(self, detections: List[Any], door_id: str, door_area: tuple = None) -> None:
+    def _update_person_door_mapping(
+        self, detections: List[Any], door_id: str, door_area: tuple = None
+    ) -> None:
         """
         更新人员与门的映射关系
 
@@ -151,13 +166,13 @@ class MultiPersonRule(BaseViolationRule):
         """
         current_persons = set()
 
-        if not hasattr(self, '_person_first_seen_in_door_area'):
+        if not hasattr(self, "_person_first_seen_in_door_area"):
             self._person_first_seen_in_door_area = {}
 
         for detection in detections:
-            if detection.class_name == 'person':
+            if detection.class_name == "person":
                 # 获取人员跟踪ID
-                track_id = getattr(detection, 'track_id', None)
+                track_id = getattr(detection, "track_id", None)
                 if track_id is None:
                     # 如果没有track_id,跳过
                     continue
@@ -175,13 +190,19 @@ class MultiPersonRule(BaseViolationRule):
                     self.person_first_seen_in_door[track_id] = door_id
 
                     # 根据重叠度判断人员类型
-                    overlap_ratio = self._calculate_person_overlap_ratio(detection.bbox, door_area)
+                    overlap_ratio = self._calculate_person_overlap_ratio(
+                        detection.bbox, door_area
+                    )
                     if overlap_ratio >= 0.9:
                         self._person_type[track_id] = "special"  # 特殊情况: 从对面出来
-                        logger.debug(f"人员{track_id}判断为特殊情况(重叠度{overlap_ratio:.2f})")
+                        logger.debug(
+                            f"人员{track_id}判断为特殊情况(重叠度{overlap_ratio:.2f})"
+                        )
                     else:
-                        self._person_type[track_id] = "normal"   # 一般情况: 从外面进来
-                        logger.debug(f"人员{track_id}判断为一般情况(重叠度{overlap_ratio:.2f})")
+                        self._person_type[track_id] = "normal"  # 一般情况: 从外面进来
+                        logger.debug(
+                            f"人员{track_id}判断为一般情况(重叠度{overlap_ratio:.2f})"
+                        )
 
                 # 更新人员与门的映射关系(始终更新最后一次重叠的门)
                 self.person_door_mapping[track_id] = door_id
@@ -213,7 +234,9 @@ class MultiPersonRule(BaseViolationRule):
         # 如果有交集,则认为人员在门区域内
         return not (x2_inter < x1_inter or y2_inter < y1_inter)
 
-    def _calculate_person_overlap_ratio(self, person_bbox: tuple, door_area: tuple) -> float:
+    def _calculate_person_overlap_ratio(
+        self, person_bbox: tuple, door_area: tuple
+    ) -> float:
         """
         计算人员检测框与门区域的重叠率
 
@@ -252,7 +275,9 @@ class MultiPersonRule(BaseViolationRule):
 
         return 0.0
 
-    def _handle_door_open(self, door_id: str, context: Dict[str, Any]) -> Optional[ViolationEvent]:
+    def _handle_door_open(
+        self, door_id: str, context: Dict[str, Any]
+    ) -> Optional[ViolationEvent]:
         """
         处理门开启事件
 
@@ -286,7 +311,7 @@ class MultiPersonRule(BaseViolationRule):
         self._special_passed_persons[door_id] = set()
 
         # 4. 记录门开启时间戳
-        detections = context.get('detections', [])
+        detections = context.get("detections", [])
         if detections:
             self._door_open_timestamps[door_id] = detections[0].frame_timestamp
 
@@ -294,7 +319,9 @@ class MultiPersonRule(BaseViolationRule):
 
         return None
 
-    def _handle_door_close(self, door_id: str, context: Dict[str, Any]) -> Optional[ViolationEvent]:
+    def _handle_door_close(
+        self, door_id: str, context: Dict[str, Any]
+    ) -> Optional[ViolationEvent]:
         """
         处理门关闭事件
 
@@ -311,7 +338,9 @@ class MultiPersonRule(BaseViolationRule):
         logger.debug(f"门{door_id}关闭")
         return None
 
-    def _check_person_passed(self, door_id: str, track_id: int, detection, door_area: tuple) -> bool:
+    def _check_person_passed(
+        self, door_id: str, track_id: int, detection, door_area: tuple
+    ) -> bool:
         """
         检查人员是否已经通过门(检测框底部在门区域底部以下)
         只用于特殊情况(从对面出来要出去的人)
@@ -341,12 +370,16 @@ class MultiPersonRule(BaseViolationRule):
 
             if track_id not in self._special_passed_persons[door_id]:
                 self._special_passed_persons[door_id].add(track_id)
-                logger.debug(f"门{door_id}: 特殊情况-人员{track_id}已通过门 (检测框底部{person_bottom} > 门底部{door_bottom})")
+                logger.debug(
+                    f"门{door_id}: 特殊情况-人员{track_id}已通过门 (检测框底部{person_bottom} > 门底部{door_bottom})"
+                )
                 return True
 
         return False
 
-    def _check_persons_passing(self, door_id: str, detections: List[Any], door_area: tuple) -> None:
+    def _check_persons_passing(
+        self, door_id: str, detections: List[Any], door_area: tuple
+    ) -> None:
         """
         在门开启期间检查是否有人员通过门
 
@@ -363,13 +396,16 @@ class MultiPersonRule(BaseViolationRule):
 
         # ========== 1. 特殊情况判断：检测框底部低于门底部 ==========
         for detection in detections:
-            if detection.class_name == 'person':
-                track_id = getattr(detection, 'track_id', None)
+            if detection.class_name == "person":
+                track_id = getattr(detection, "track_id", None)
                 if track_id is None:
                     continue
 
                 # 只检查特殊情况(special)
-                if track_id in self._person_type and self._person_type[track_id] == "special":
+                if (
+                    track_id in self._person_type
+                    and self._person_type[track_id] == "special"
+                ):
                     # 特殊情况: 检查是否出去(检测框底部 > 门底部)
                     self._check_person_passed(door_id, track_id, detection, door_area)
 
@@ -391,28 +427,30 @@ class MultiPersonRule(BaseViolationRule):
             # 合并统计
             total_count = special_count + normal_count
 
-            logger.debug(f"门{door_id}开启期间: 特殊{special_count}人 + 一般{normal_count}人 = {total_count}人")
+            logger.debug(
+                f"门{door_id}开启期间: 特殊{special_count}人 + 一般{normal_count}人 = {total_count}人"
+            )
 
             # ========== 违规判定 ==========
             if total_count > self.threshold:
                 door_open_timestamp = self._door_open_timestamps.get(door_id)
 
                 details = {
-                    'special_count': special_count,
-                    'normal_count': normal_count,
-                    'total_count': total_count,
-                    'prev_fixed_ids': list(prev_fixed),
-                    'curr_fixed_ids': list(curr_fixed),
-                    'entered_ids': list(entered_persons),
-                    'threshold': self.threshold,
-                    'description': f'多人通行: 特殊情况{special_count}人 + 一般情况{normal_count}人 = {total_count}人,超过阈值{self.threshold}人'
+                    "special_count": special_count,
+                    "normal_count": normal_count,
+                    "total_count": total_count,
+                    "prev_fixed_ids": list(prev_fixed),
+                    "curr_fixed_ids": list(curr_fixed),
+                    "entered_ids": list(entered_persons),
+                    "threshold": self.threshold,
+                    "description": f"多人通行: 特殊情况{special_count}人 + 一般情况{normal_count}人 = {total_count}人,超过阈值{self.threshold}人",
                 }
 
                 violation_event = self.create_violation_event(
-                    door_id=door_id,
                     violation_type=self.rule_name,
                     details=details,
-                    severity="warning"
+                    severity="warning",
+                    door_id=door_id,
                 )
 
                 # 设置事件时间戳为上一次门开启时间
@@ -425,7 +463,7 @@ class MultiPersonRule(BaseViolationRule):
                 # 注意：这里不能直接返回ViolationEvent，因为check_violation需要返回到上层
                 # 我们需要将违规事件保存到某个地方，在check_violation中返回
                 # 由于这是在门开启期间的持续检测，我们使用一个临时存储
-                if not hasattr(self, '_pending_violations'):
+                if not hasattr(self, "_pending_violations"):
                     self._pending_violations = {}
                 self._pending_violations[door_id] = violation_event
 
@@ -440,8 +478,8 @@ class MultiPersonRule(BaseViolationRule):
         # 获取当前检测到的人员ID集合
         current_persons = set()
         for detection in detections:
-            if detection.class_name == 'person':
-                track_id = getattr(detection, 'track_id', None)
+            if detection.class_name == "person":
+                track_id = getattr(detection, "track_id", None)
                 if track_id is not None:
                     current_persons.add(track_id)
 
@@ -493,10 +531,10 @@ class MultiPersonRule(BaseViolationRule):
             门状态信息字典
         """
         return {
-            'door_id': door_id,
-            'state': self.door_states.get(door_id, DoorState.CLOSED).value,
-            'current_persons': len(self.door_persons.get(door_id, set())),
-            'open_persons': len(self.door_open_persons.get(door_id, set())),
-            'last_passing_count': self.last_passing_counts.get(door_id, 0),
-            'person_ids': list(self.door_persons.get(door_id, set()))
+            "door_id": door_id,
+            "state": self.door_states.get(door_id, DoorState.CLOSED).value,
+            "current_persons": len(self.door_persons.get(door_id, set())),
+            "open_persons": len(self.door_open_persons.get(door_id, set())),
+            "last_passing_count": self.last_passing_counts.get(door_id, 0),
+            "person_ids": list(self.door_persons.get(door_id, set())),
         }

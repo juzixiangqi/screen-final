@@ -27,11 +27,15 @@
     "glm_max_retries": 3,
     "violation_rules": [
       {
-        "rule_name": "reverse_entry",
+        "rule_name": "prohibited_label",
         "enabled": true,
         "parameters": {
-          "door_out_debounce_frames": 3,
-          "overlap_threshold": 0.9
+          "prohibited_labels": [
+            "person"
+          ],
+          "violation_type_name": "person_detected",
+          "duration_seconds": 3.0,
+          "severity": "warning"
         }
       }
     ]

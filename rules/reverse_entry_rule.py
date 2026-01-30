@@ -21,20 +21,24 @@ logger = logging.getLogger(__name__)
 
 class DoorMode(Enum):
     """门模式枚举"""
-    ENTRY = "entry"     # 入口门（默认）
-    EXIT = "exit"       # 出口门（检测到door_out时）
+
+    ENTRY = "entry"  # 入口门（默认）
+    EXIT = "exit"  # 出口门（检测到door_out时）
 
 
 class PersonState(Enum):
     """人员状态枚举"""
-    INCOMING = "incoming"   # 入（从外面进来）
-    OUTGOING = "outgoing"   # 出（从里面出去）
+
+    INCOMING = "incoming"  # 入（从外面进来）
+    OUTGOING = "outgoing"  # 出（从里面出去）
 
 
 class ReverseEntryRule(BaseViolationRule):
     """逆向闯入违规规则"""
 
-    def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None
+    ):
         """
         初始化逆向闯入规则
 
@@ -45,24 +49,32 @@ class ReverseEntryRule(BaseViolationRule):
                 - overlap_threshold: 人员初始状态判定的重叠阈值（默认0.9）
         """
         super().__init__("reverse_entry", enabled, parameters)
-        
+
         # 配置参数
-        self.door_out_debounce_frames = self.parameters.get('door_out_debounce_frames', 3)
-        self.overlap_threshold = self.parameters.get('overlap_threshold', 0.9)
-        
+        self.door_out_debounce_frames = self.parameters.get(
+            "door_out_debounce_frames", 3
+        )
+        self.overlap_threshold = self.parameters.get("overlap_threshold", 0.9)
+
         # 门状态管理
         self._door_modes: Dict[str, DoorMode] = {}  # door_id -> DoorMode
-        self._door_out_frame_counts: Dict[str, int] = {}  # door_id -> 连续检测到door_out的帧数
-        self._door_no_out_frame_counts: Dict[str, int] = {}  # door_id -> 连续未检测到door_out的帧数
-        
+        self._door_out_frame_counts: Dict[
+            str, int
+        ] = {}  # door_id -> 连续检测到door_out的帧数
+        self._door_no_out_frame_counts: Dict[
+            str, int
+        ] = {}  # door_id -> 连续未检测到door_out的帧数
+
         # 人员状态管理
         self._person_states: Dict[int, PersonState] = {}  # track_id -> PersonState
-        self._person_door_mapping: Dict[int, str] = {}  # track_id -> door_id (与哪个门交集最大)
+        self._person_door_mapping: Dict[
+            int, str
+        ] = {}  # track_id -> door_id (与哪个门交集最大)
         self._person_first_seen: Set[int] = set()  # 已经初始化状态的人员ID
-        
+
         # 已经触发违规的人员（避免重复）
         self._violated_persons: Set[int] = set()
-        
+
         # 事件时间戳
         self._event_timestamps: Dict[str, float] = {}  # door_id -> timestamp
 
@@ -91,10 +103,10 @@ class ReverseEntryRule(BaseViolationRule):
         if not self.enabled:
             return None
 
-        door_id = context.get('door_id')
-        detections = context.get('detections', [])
-        door_area = context.get('door_area')
-        frame_timestamp = context.get('frame_timestamp', 0.0)
+        door_id = context.get("door_id")
+        detections = context.get("detections", [])
+        door_area = context.get("door_area")
+        frame_timestamp = context.get("frame_timestamp", 0.0)
 
         if not door_id or not door_area:
             return None
@@ -106,14 +118,18 @@ class ReverseEntryRule(BaseViolationRule):
         self._update_person_states(door_id, detections, door_area)
 
         # 3. 检测逆向闯入违规
-        violation = self._check_reverse_entry(door_id, detections, door_area, frame_timestamp)
+        violation = self._check_reverse_entry(
+            door_id, detections, door_area, frame_timestamp
+        )
 
         # 4. 清理已离开的人员记录
         self._cleanup_left_persons(detections)
 
         return violation
 
-    def _update_door_mode(self, door_id: str, detections: List[Any], door_area: tuple) -> None:
+    def _update_door_mode(
+        self, door_id: str, detections: List[Any], door_area: tuple
+    ) -> None:
         """
         更新门状态（入口门/出口门）
 
@@ -133,12 +149,12 @@ class ReverseEntryRule(BaseViolationRule):
         # 检查是否有door_out检测框中心点在门区域内
         door_out_detected = False
         for detection in detections:
-            if detection.class_name == 'door_out':
+            if detection.class_name == "door_out":
                 # 计算检测框中心点
                 x1, y1, x2, y2 = detection.bbox
                 center_x = (x1 + x2) / 2
                 center_y = (y1 + y2) / 2
-                
+
                 # 判断中心点是否在门区域内
                 dx1, dy1, dx2, dy2 = door_area
                 if dx1 <= center_x <= dx2 and dy1 <= center_y <= dy2:
@@ -151,24 +167,36 @@ class ReverseEntryRule(BaseViolationRule):
             # 检测到door_out
             self._door_out_frame_counts[door_id] += 1
             self._door_no_out_frame_counts[door_id] = 0
-            
+
             # 连续检测到足够帧数，切换为出口门
-            if (current_mode == DoorMode.ENTRY and 
-                self._door_out_frame_counts[door_id] >= self.door_out_debounce_frames):
+            if (
+                current_mode == DoorMode.ENTRY
+                and self._door_out_frame_counts[door_id]
+                >= self.door_out_debounce_frames
+            ):
                 self._door_modes[door_id] = DoorMode.EXIT
-                logger.info(f"门{door_id}状态切换: 入口门 → 出口门 (连续{self._door_out_frame_counts[door_id]}帧检测到door_out)")
+                logger.info(
+                    f"门{door_id}状态切换: 入口门 → 出口门 (连续{self._door_out_frame_counts[door_id]}帧检测到door_out)"
+                )
         else:
             # 未检测到door_out
             self._door_no_out_frame_counts[door_id] += 1
             self._door_out_frame_counts[door_id] = 0
-            
-            # 连续未检测到足够帧数，恢复为入口门
-            if (current_mode == DoorMode.EXIT and 
-                self._door_no_out_frame_counts[door_id] >= self.door_out_debounce_frames):
-                self._door_modes[door_id] = DoorMode.ENTRY
-                logger.info(f"门{door_id}状态切换: 出口门 → 入口门 (连续{self._door_no_out_frame_counts[door_id]}帧未检测到door_out)")
 
-    def _update_person_states(self, door_id: str, detections: List[Any], door_area: tuple) -> None:
+            # 连续未检测到足够帧数，恢复为入口门
+            if (
+                current_mode == DoorMode.EXIT
+                and self._door_no_out_frame_counts[door_id]
+                >= self.door_out_debounce_frames
+            ):
+                self._door_modes[door_id] = DoorMode.ENTRY
+                logger.info(
+                    f"门{door_id}状态切换: 出口门 → 入口门 (连续{self._door_no_out_frame_counts[door_id]}帧未检测到door_out)"
+                )
+
+    def _update_person_states(
+        self, door_id: str, detections: List[Any], door_area: tuple
+    ) -> None:
         """
         更新人员状态
 
@@ -180,10 +208,10 @@ class ReverseEntryRule(BaseViolationRule):
             door_area: 门区域坐标
         """
         for detection in detections:
-            if detection.class_name != 'person':
+            if detection.class_name != "person":
                 continue
 
-            track_id = getattr(detection, 'track_id', None)
+            track_id = getattr(detection, "track_id", None)
             if track_id is None:
                 continue
 
@@ -193,15 +221,19 @@ class ReverseEntryRule(BaseViolationRule):
             # 第一次出现的人员：初始化状态
             if track_id not in self._person_first_seen:
                 self._person_first_seen.add(track_id)
-                
+
                 if overlap_ratio >= self.overlap_threshold:
                     # 重叠度≥90%，状态为"出"
                     self._person_states[track_id] = PersonState.OUTGOING
-                    logger.debug(f"人员{track_id}初始状态: OUTGOING (重叠度{overlap_ratio:.2f}≥{self.overlap_threshold})")
+                    logger.debug(
+                        f"人员{track_id}初始状态: OUTGOING (重叠度{overlap_ratio:.2f}≥{self.overlap_threshold})"
+                    )
                 else:
                     # 重叠度<90%，状态为"入"
                     self._person_states[track_id] = PersonState.INCOMING
-                    logger.debug(f"人员{track_id}初始状态: INCOMING (重叠度{overlap_ratio:.2f}<{self.overlap_threshold})")
+                    logger.debug(
+                        f"人员{track_id}初始状态: INCOMING (重叠度{overlap_ratio:.2f}<{self.overlap_threshold})"
+                    )
 
             # 更新人员与门的映射（记录交集面积最大的门）
             if track_id not in self._person_door_mapping or overlap_ratio > 0:
@@ -247,8 +279,13 @@ class ReverseEntryRule(BaseViolationRule):
 
         return 0.0
 
-    def _check_reverse_entry(self, door_id: str, detections: List[Any], 
-                             door_area: tuple, frame_timestamp: float) -> Optional[ViolationEvent]:
+    def _check_reverse_entry(
+        self,
+        door_id: str,
+        detections: List[Any],
+        door_area: tuple,
+        frame_timestamp: float,
+    ) -> Optional[ViolationEvent]:
         """
         检测逆向闯入违规
 
@@ -267,10 +304,10 @@ class ReverseEntryRule(BaseViolationRule):
         current_door_mode = self._door_modes.get(door_id, DoorMode.ENTRY)
 
         for detection in detections:
-            if detection.class_name != 'person':
+            if detection.class_name != "person":
                 continue
 
-            track_id = getattr(detection, 'track_id', None)
+            track_id = getattr(detection, "track_id", None)
             if track_id is None:
                 continue
 
@@ -306,8 +343,12 @@ class ReverseEntryRule(BaseViolationRule):
                     if current_door_mode == DoorMode.ENTRY:
                         # 门是入口门，但人员从里面出去 → 违规
                         violation_detected = True
-                        violation_description = f"人员{track_id}从入口门逆向出门(已出门外)"
-                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, person_bottom={person_bottom}, door_bottom={door_bottom})")
+                        violation_description = (
+                            f"人员{track_id}从入口门逆向出门(已出门外)"
+                        )
+                        logger.warning(
+                            f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, person_bottom={person_bottom}, door_bottom={door_bottom})"
+                        )
                     else:
                         # 门是出口门，符合预期
                         logger.debug(f"人员{track_id}正常从出口门出门")
@@ -318,8 +359,12 @@ class ReverseEntryRule(BaseViolationRule):
                     if current_door_mode == DoorMode.ENTRY:
                         # 门是入口门，但人员从里面出去 → 违规
                         violation_detected = True
-                        violation_description = f"人员{track_id}从入口门逆向出门(已离门区域)"
-                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, overlap_ratio={overlap_ratio:.2f})")
+                        violation_description = (
+                            f"人员{track_id}从入口门逆向出门(已离门区域)"
+                        )
+                        logger.warning(
+                            f"逆向闯入违规: {violation_description} (门{door_id}状态=入口门, overlap_ratio={overlap_ratio:.2f})"
+                        )
                     else:
                         # 门是出口门，符合预期
                         logger.debug(f"人员{track_id}正常从出口门出门")
@@ -332,14 +377,16 @@ class ReverseEntryRule(BaseViolationRule):
                 # 注意：这里的逻辑是人员从外面进入门区域
                 # 计算与门区域的重叠度来判断是否已经进入
                 overlap_ratio = self._calculate_overlap_ratio(detection.bbox, door_area)
-                
+
                 if overlap_ratio >= 0.9:
                     # 人员几乎完全在门区域内，判定为入门成功
                     if current_door_mode == DoorMode.EXIT:
                         # 门是出口门，但人员从外面进来 → 违规
                         violation_detected = True
                         violation_description = f"人员{track_id}从出口门逆向入门"
-                        logger.warning(f"逆向闯入违规: {violation_description} (门{door_id}状态=出口门)")
+                        logger.warning(
+                            f"逆向闯入违规: {violation_description} (门{door_id}状态=出口门)"
+                        )
                     else:
                         # 门是入口门，符合预期
                         logger.debug(f"人员{track_id}正常从入口门入门")
@@ -349,23 +396,23 @@ class ReverseEntryRule(BaseViolationRule):
             if violation_detected:
                 # 标记此人员已触发违规
                 self._violated_persons.add(track_id)
-                
+
                 # 创建违规事件
                 details = {
-                    'person_id': track_id,
-                    'door_id': door_id,
-                    'person_state': person_state.value,
-                    'door_mode': current_door_mode.value,
-                    'description': violation_description,
-                    'person_bbox': list(detection.bbox),
-                    'door_area': list(door_area)
+                    "person_id": track_id,
+                    "door_id": door_id,
+                    "person_state": person_state.value,
+                    "door_mode": current_door_mode.value,
+                    "description": violation_description,
+                    "person_bbox": list(detection.bbox),
+                    "door_area": list(door_area),
                 }
 
                 violation_event = self.create_violation_event(
-                    door_id=door_id,
                     violation_type=self.rule_name,
                     details=details,
-                    severity="serious"
+                    severity="serious",
+                    door_id=door_id,
                 )
 
                 # 记录事件时间戳
@@ -385,8 +432,8 @@ class ReverseEntryRule(BaseViolationRule):
         # 获取当前检测到的人员ID集合
         current_persons = set()
         for detection in detections:
-            if detection.class_name == 'person':
-                track_id = getattr(detection, 'track_id', None)
+            if detection.class_name == "person":
+                track_id = getattr(detection, "track_id", None)
                 if track_id is not None:
                     current_persons.add(track_id)
 
@@ -458,19 +505,21 @@ class ReverseEntryRule(BaseViolationRule):
         """
         if door_id:
             return {
-                'door_id': door_id,
-                'door_mode': self.get_door_mode(door_id),
-                'door_out_frame_count': self._door_out_frame_counts.get(door_id, 0),
-                'door_no_out_frame_count': self._door_no_out_frame_counts.get(door_id, 0)
+                "door_id": door_id,
+                "door_mode": self.get_door_mode(door_id),
+                "door_out_frame_count": self._door_out_frame_counts.get(door_id, 0),
+                "door_no_out_frame_count": self._door_no_out_frame_counts.get(
+                    door_id, 0
+                ),
             }
         else:
             return {
-                'enabled': self.enabled,
-                'door_modes': {k: v.value for k, v in self._door_modes.items()},
-                'tracked_persons': len(self._person_states),
-                'violated_persons': len(self._violated_persons),
-                'parameters': {
-                    'door_out_debounce_frames': self.door_out_debounce_frames,
-                    'overlap_threshold': self.overlap_threshold
-                }
+                "enabled": self.enabled,
+                "door_modes": {k: v.value for k, v in self._door_modes.items()},
+                "tracked_persons": len(self._person_states),
+                "violated_persons": len(self._violated_persons),
+                "parameters": {
+                    "door_out_debounce_frames": self.door_out_debounce_frames,
+                    "overlap_threshold": self.overlap_threshold,
+                },
             }

@@ -24,7 +24,9 @@ class WarningLightRule(BaseViolationRule):
     - 全局单一状态（不区分门区域）
     """
 
-    def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None
+    ):
         """
         初始化警示灯规则
 
@@ -36,19 +38,21 @@ class WarningLightRule(BaseViolationRule):
         super().__init__("warning_light", enabled, parameters)
 
         # 违规状态持续时间（秒）
-        self.duration_seconds = self.parameters.get('duration_seconds', 3.0)
+        self.duration_seconds = self.parameters.get("duration_seconds", 3.0)
 
         # 全局警示灯违规状态（单一状态，不区分门区域）
         self._violation_status = {
-            'active': False,
-            'expire_timestamp': 0.0,
-            'first_detected_timestamp': None,
-            'event_triggered': False
+            "active": False,
+            "expire_timestamp": 0.0,
+            "first_detected_timestamp": None,
+            "event_triggered": False,
         }
 
     def get_rule_description(self) -> str:
         """获取规则描述"""
-        return f"警示灯违规规则：检测到警示灯时触发违规，状态持续{self.duration_seconds}秒"
+        return (
+            f"警示灯违规规则：检测到警示灯时触发违规，状态持续{self.duration_seconds}秒"
+        )
 
     def check_violation(self, context: Dict[str, Any]) -> Optional[ViolationEvent]:
         """
@@ -66,11 +70,11 @@ class WarningLightRule(BaseViolationRule):
         if not self.enabled:
             return None
 
-        warning_light_detected = context.get('warning_light_detected', False)
-        detections = context.get('detections', [])
+        warning_light_detected = context.get("warning_light_detected", False)
+        detections = context.get("detections", [])
 
         # 获取当前帧时间戳（优先使用context中的，避免时间戳跳变）
-        current_timestamp = context.get('frame_timestamp')
+        current_timestamp = context.get("frame_timestamp")
         if current_timestamp is None and detections:
             current_timestamp = detections[0].frame_timestamp
 
@@ -81,47 +85,52 @@ class WarningLightRule(BaseViolationRule):
             # 检测到警示灯，延长或激活违规状态
             new_expire_time = current_timestamp + self.duration_seconds
 
-            if not self._violation_status['active']:
+            if not self._violation_status["active"]:
                 # 首次激活违规状态
-                self._violation_status['active'] = True
-                self._violation_status['first_detected_timestamp'] = current_timestamp
-                self._violation_status['expire_timestamp'] = new_expire_time
-                self._violation_status['event_triggered'] = False
+                self._violation_status["active"] = True
+                self._violation_status["first_detected_timestamp"] = current_timestamp
+                self._violation_status["expire_timestamp"] = new_expire_time
+                self._violation_status["event_triggered"] = False
                 logger.debug(f"警示灯违规状态激活")
             else:
                 # 已有违规状态，延长到期时间
-                if new_expire_time > self._violation_status['expire_timestamp']:
-                    self._violation_status['expire_timestamp'] = new_expire_time
+                if new_expire_time > self._violation_status["expire_timestamp"]:
+                    self._violation_status["expire_timestamp"] = new_expire_time
                 logger.debug(f"警示灯违规状态延长")
 
             # 检查是否需要触发违规事件（仅首次激活时触发）
-            if self._violation_status['active'] and not self._violation_status['event_triggered']:
-                self._violation_status['event_triggered'] = True
+            if (
+                self._violation_status["active"]
+                and not self._violation_status["event_triggered"]
+            ):
+                self._violation_status["event_triggered"] = True
 
                 details = {
-                    'duration_seconds': self.duration_seconds,
-                    'description': f'检测到警示灯开启，违规状态持续{self.duration_seconds}秒'
+                    "duration_seconds": self.duration_seconds,
+                    "description": f"检测到警示灯开启，违规状态持续{self.duration_seconds}秒",
                 }
 
                 violation_event = self.create_violation_event(
-                    door_id='global',  # 使用固定值 'global' 表示全局
-                    violation_type=self.rule_name,
-                    details=details,
-                    severity="serious"
+                    violation_type=self.rule_name, details=details, severity="serious"
                 )
 
                 # 设置事件时间戳为首次检测到的时间
-                violation_event.event_timestamp = self._violation_status['first_detected_timestamp']
+                violation_event.event_timestamp = self._violation_status[
+                    "first_detected_timestamp"
+                ]
 
                 logger.info(f"触发警示灯违规")
                 return violation_event
         else:
             # 未检测到警示灯，检查状态是否过期
-            if self._violation_status['active'] and current_timestamp > self._violation_status['expire_timestamp']:
+            if (
+                self._violation_status["active"]
+                and current_timestamp > self._violation_status["expire_timestamp"]
+            ):
                 # 状态已过期，重置
-                self._violation_status['active'] = False
-                self._violation_status['event_triggered'] = False
-                self._violation_status['first_detected_timestamp'] = None
+                self._violation_status["active"] = False
+                self._violation_status["event_triggered"] = False
+                self._violation_status["first_detected_timestamp"] = None
                 logger.debug(f"警示灯违规状态已过期，重置")
 
         return None
@@ -136,8 +145,8 @@ class WarningLightRule(BaseViolationRule):
         Returns:
             是否处于违规状态
         """
-        if self._violation_status['active']:
-            return current_timestamp <= self._violation_status['expire_timestamp']
+        if self._violation_status["active"]:
+            return current_timestamp <= self._violation_status["expire_timestamp"]
         return False
 
     def get_violation_expire_time(self) -> Optional[float]:
@@ -147,8 +156,8 @@ class WarningLightRule(BaseViolationRule):
         Returns:
             到期时间戳，如果没有活跃状态则返回None
         """
-        if self._violation_status['active']:
-            return self._violation_status['expire_timestamp']
+        if self._violation_status["active"]:
+            return self._violation_status["expire_timestamp"]
         return None
 
     def reset_status(self) -> None:
@@ -156,8 +165,8 @@ class WarningLightRule(BaseViolationRule):
         重置违规状态
         """
         self._violation_status = {
-            'active': False,
-            'expire_timestamp': 0.0,
-            'first_detected_timestamp': None,
-            'event_triggered': False
+            "active": False,
+            "expire_timestamp": 0.0,
+            "first_detected_timestamp": None,
+            "event_triggered": False,
         }

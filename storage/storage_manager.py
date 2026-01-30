@@ -14,6 +14,7 @@ from pathlib import Path
 from datetime import datetime
 import cv2
 import numpy as np
+from uuid_extensions import uuid7
 
 logger = logging.getLogger(__name__)
 
@@ -30,9 +31,14 @@ class StorageManager:
     - AI智能分析(可选)
     """
 
-    def __init__(self, minio_config: Dict[str, Any], rabbitmq_config: Dict[str, Any],
-                 enable_ai_analysis: bool = False, ai_analysis_frames: int = 5,
-                 glm_api_key: str = ""):
+    def __init__(
+        self,
+        minio_config: Dict[str, Any],
+        rabbitmq_config: Dict[str, Any],
+        enable_ai_analysis: bool = False,
+        ai_analysis_frames: int = 5,
+        glm_api_key: str = "",
+    ):
         """
         初始化存储管理器
 
@@ -44,21 +50,25 @@ class StorageManager:
             glm_api_key: GLM-4 API密钥
         """
         # MinIO配置
-        self.minio_endpoint = minio_config.get('minio_endpoint', '10.190.80.131:9000')
-        self.minio_access_key = minio_config.get('minio_access_key', 'myminioadmin')
-        self.minio_secret_key = minio_config.get('minio_secret_key', 'myStrongPassword123')
-        self.minio_bucket_name = minio_config.get('minio_bucket_name', 'violations')
-        self.minio_secure = minio_config.get('minio_secure', False)
+        self.minio_endpoint = minio_config.get("minio_endpoint", "10.190.80.131:9000")
+        self.minio_access_key = minio_config.get("minio_access_key", "myminioadmin")
+        self.minio_secret_key = minio_config.get(
+            "minio_secret_key", "myStrongPassword123"
+        )
+        self.minio_bucket_name = minio_config.get("minio_bucket_name", "violations")
+        self.minio_secure = minio_config.get("minio_secure", False)
 
         # RabbitMQ配置
-        self.rabbitmq_host = rabbitmq_config.get('rabbitmq_host', '10.190.196.147')
-        self.rabbitmq_port = rabbitmq_config.get('rabbitmq_port', 5672)
-        self.rabbitmq_username = rabbitmq_config.get('rabbitmq_username', '75492617')
-        self.rabbitmq_password = rabbitmq_config.get('rabbitmq_password', '110919tzh')
-        self.rabbitmq_exchange = rabbitmq_config.get('rabbitmq_exchange', 'vision.test')
-        self.rabbitmq_virtual_host = rabbitmq_config.get('rabbitmq_virtual_host', 'test')
-        self.message_max_retries = rabbitmq_config.get('message_max_retries', 3)
-        self.message_retry_delay = rabbitmq_config.get('message_retry_delay', 2)
+        self.rabbitmq_host = rabbitmq_config.get("rabbitmq_host", "10.190.196.147")
+        self.rabbitmq_port = rabbitmq_config.get("rabbitmq_port", 5672)
+        self.rabbitmq_username = rabbitmq_config.get("rabbitmq_username", "75492617")
+        self.rabbitmq_password = rabbitmq_config.get("rabbitmq_password", "110919tzh")
+        self.rabbitmq_exchange = rabbitmq_config.get("rabbitmq_exchange", "vision.test")
+        self.rabbitmq_virtual_host = rabbitmq_config.get(
+            "rabbitmq_virtual_host", "test"
+        )
+        self.message_max_retries = rabbitmq_config.get("message_max_retries", 3)
+        self.message_retry_delay = rabbitmq_config.get("message_retry_delay", 2)
 
         # AI分析配置
         self.enable_ai_analysis = enable_ai_analysis
@@ -66,12 +76,12 @@ class StorageManager:
         self.glm_api_key = glm_api_key
 
         # 存储管理器实例
-        self.minio_manager: Optional['MinIOStorageManager'] = None
-        self.rabbitmq_publisher: Optional['RabbitMQPublisher'] = None
-        self.glm_analyzer: Optional['GLMVideoAnalyzer'] = None
+        self.minio_manager: Optional["MinIOStorageManager"] = None
+        self.rabbitmq_publisher: Optional["RabbitMQPublisher"] = None
+        self.glm_analyzer: Optional["GLMVideoAnalyzer"] = None
 
         # 违规视频临时存储目录
-        self.temp_video_dir = tempfile.mkdtemp(prefix='violation_videos_')
+        self.temp_video_dir = tempfile.mkdtemp(prefix="violation_videos_")
 
         # 线程锁
         self._lock = threading.Lock()
@@ -99,7 +109,7 @@ class StorageManager:
                 access_key=self.minio_access_key,
                 secret_key=self.minio_secret_key,
                 bucket_name=self.minio_bucket_name,
-                secure=self.minio_secure
+                secure=self.minio_secure,
             )
 
             if not self.minio_manager.connect():
@@ -118,7 +128,7 @@ class StorageManager:
                 exchange=self.rabbitmq_exchange,
                 max_retries=self.message_max_retries,
                 retry_delay=self.message_retry_delay,
-                enable_async=True  # 使用异步发送
+                enable_async=True,  # 使用异步发送
             )
 
             if not self.rabbitmq_publisher.connect():
@@ -133,7 +143,7 @@ class StorageManager:
                     api_key=self.glm_api_key,
                     model="glm-4v-plus",
                     timeout=120.0,
-                    max_retries=3
+                    max_retries=3,
                 )
                 logger.info("✅ GLM-4 AI分析器初始化完成")
             elif self.enable_ai_analysis and not self.glm_api_key:
@@ -165,15 +175,17 @@ class StorageManager:
         """
         try:
             with self._lock:
-                channel_id = event_data.get('channel_id')
-                door_id = event_data.get('door_id', 'unknown')
-                violation_type = event_data.get('violation_type', 'unknown')
-                video_path = event_data.get('video_path')  # 优先使用文件路径
-                frames = event_data.get('frames', [])
-                fps = event_data.get('fps', 30.0)
-                event_timestamp = event_data.get('timestamp', time.time())
+                channel_id = event_data.get("channel_id")
+                door_id = event_data.get("door_id", "unknown")
+                violation_type = event_data.get("violation_type", "unknown")
+                video_path = event_data.get("video_path")  # 优先使用文件路径
+                frames = event_data.get("frames", [])
+                fps = event_data.get("fps", 30.0)
+                event_timestamp = event_data.get("timestamp", time.time())
 
-                logger.info(f"处理违规事件: {channel_id} - {door_id} - {violation_type}")
+                logger.info(
+                    f"处理违规事件: {channel_id} - {door_id} - {violation_type}"
+                )
 
                 temp_video_path = None
 
@@ -185,10 +197,14 @@ class StorageManager:
                 # 方案2: 兼容旧的帧列表方式 (需要重新编码)
                 elif frames:
                     if not frames:
-                        logger.warning(f"违规事件无视频数据: {channel_id} - {violation_type}")
+                        logger.warning(
+                            f"违规事件无视频数据: {channel_id} - {violation_type}"
+                        )
                         return False
 
-                    logger.info(f"处理违规事件: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧")
+                    logger.info(
+                        f"处理违规事件: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧"
+                    )
 
                     # 确保frames是numpy数组格式(从IPC列表转换)
                     if frames and isinstance(frames[0], list):
@@ -197,7 +213,9 @@ class StorageManager:
                         logger.debug(f"已将 {len(frames)} 帧从列表转换为numpy数组")
 
                     # 保存视频到临时文件
-                    temp_video_path = self._save_video_to_temp(frames, fps, door_id, violation_type)
+                    temp_video_path = self._save_video_to_temp(
+                        frames, fps, door_id, violation_type
+                    )
                     if not temp_video_path:
                         logger.error(f"保存视频失败: {channel_id} - {violation_type}")
                         return False
@@ -207,11 +225,14 @@ class StorageManager:
 
                 # 上传到MinIO
                 video_url = None
+                object_name = None
                 if self.minio_manager and self.minio_manager.is_connected():
                     object_name = self._upload_to_minio(temp_video_path, event_data)
                     if object_name:
                         # 生成预签名URL (24小时有效期)
-                        video_url = self.minio_manager.get_presigned_url(object_name, expires=86400)
+                        video_url = self.minio_manager.get_presigned_url(
+                            object_name, expires=86400
+                        )
                         logger.info(f"✅ 视频已上传到MinIO: {object_name}")
                     else:
                         logger.warning(f"⚠️ MinIO上传失败: {temp_video_path}")
@@ -220,32 +241,58 @@ class StorageManager:
 
                 # 发送RabbitMQ消息(第一次:基础违规信息,不含AI分析)
                 if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+                    # 使用UUID v7生成违规ID
+                    violation_id = str(uuid7())
+
+                    # 生成MinIO对象名
+                    if object_name:
+                        file_name = object_name
+                    else:
+                        file_name = (
+                            f"{channel_id}/{Path(temp_video_path).name}"
+                            if temp_video_path
+                            else f"{channel_id}/unknown.mp4"
+                        )
+
                     message_data = {
-                        'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
-                        'channel_id': channel_id,
-                        'door_id': door_id,
-                        'violation_type': violation_type,
-                        'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
-                        'video_url': video_url,
-                        'video_path': temp_video_path if video_url is None else None,
-                        'frame_count': len(frames) if frames else 0,
-                        'fps': fps,
-                        'message_type': 'violation_detected'  # 标识消息类型
+                        "violation_id": violation_id,
+                        "violation_type": violation_type,
+                        "message_type": "violation_detected",
+                        "violation_date": datetime.fromtimestamp(
+                            event_timestamp
+                        ).strftime("%Y-%m-%d %H:%M:%S"),
+                        "file_name": file_name,
+                        "bucket": self.minio_bucket_name,
                     }
 
                     self.rabbitmq_publisher.publish_violation_message(message_data)
-                    logger.info(f"✅ RabbitMQ违规消息已发送(第一次): {message_data['violation_id']}")
+                    logger.info(
+                        f"✅ RabbitMQ违规消息已发送(第一次): {message_data['violation_id']}"
+                    )
                 else:
                     logger.warning(f"⚠️ RabbitMQ未连接,跳过消息发送")
 
                 # AI智能分析(异步,不阻塞主流程)
-                if self.enable_ai_analysis and self.glm_analyzer and temp_video_path and not self._stop_flag.is_set():
+                if (
+                    self.enable_ai_analysis
+                    and self.glm_analyzer
+                    and temp_video_path
+                    and not self._stop_flag.is_set()
+                ):
                     logger.info(f"🧠 开始AI智能分析: {temp_video_path}")
                     # 在后台线程中执行AI分析
                     analysis_thread = threading.Thread(
                         target=self._run_ai_analysis,
-                        args=(channel_id, door_id, violation_type, temp_video_path, event_timestamp, video_url),
-                        daemon=False  # 改为非daemon线程,确保可以完成
+                        args=(
+                            channel_id,
+                            door_id,
+                            violation_type,
+                            temp_video_path,
+                            event_timestamp,
+                            video_url,
+                            object_name if "object_name" in locals() else None,
+                        ),
+                        daemon=False,  # 改为非daemon线程,确保可以完成
                     )
                     with self._lock:
                         self._analysis_threads.append(analysis_thread)
@@ -270,8 +317,16 @@ class StorageManager:
             logger.error(f"❌ 处理违规事件失败: {e}", exc_info=True)
             return False
 
-    def _run_ai_analysis(self, channel_id: str, door_id: str, violation_type: str,
-                        video_path: str, event_timestamp: float, video_url: Optional[str]):
+    def _run_ai_analysis(
+        self,
+        channel_id: str,
+        door_id: str,
+        violation_type: str,
+        video_path: str,
+        event_timestamp: float,
+        video_url: Optional[str],
+        object_name: Optional[str] = None,
+    ):
         """
         在后台线程中运行AI分析
 
@@ -282,6 +337,7 @@ class StorageManager:
             video_path: 视频文件路径
             event_timestamp: 事件时间戳
             video_url: MinIO视频URL
+            object_name: MinIO对象名
         """
         try:
             # 检查是否已停止
@@ -293,7 +349,7 @@ class StorageManager:
             result = self.glm_analyzer.analyze_video_sync(
                 video_path=video_path,
                 violation_type=violation_type,
-                num_frames=self.ai_analysis_frames
+                num_frames=self.ai_analysis_frames,
             )
 
             # 再次检查是否已停止
@@ -303,26 +359,35 @@ class StorageManager:
 
             # 发送第二次消息:AI分析结果
             if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+                # 使用UUID v7生成违规ID
+                violation_id = str(uuid7())
+
+                # 生成MinIO对象名
+                if object_name:
+                    file_name = object_name
+                else:
+                    file_name = (
+                        f"{channel_id}/{Path(video_path).name}"
+                        if video_path
+                        else f"{channel_id}/unknown.mp4"
+                    )
+
                 ai_message_data = {
-                    'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
-                    'channel_id': channel_id,
-                    'door_id': door_id,
-                    'violation_type': violation_type,
-                    'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
-                    'video_url': video_url,
-                    'ai_analysis': {
-                        'is_violation': result.get('is_violation', True),
-                        'analysis_result': result.get('analysis_result', ''),
-                        'confidence': result.get('confidence', '中'),
-                        'model': result.get('model', 'glm-4v-plus'),
-                        'analysis_timestamp': result.get('timestamp', ''),
-                        'frames_analyzed': result.get('frames_analyzed', self.ai_analysis_frames)
-                    },
-                    'message_type': 'ai_analysis_completed'  # 标识消息类型为AI分析完成
+                    "violation_id": violation_id,
+                    "violation_type": violation_type,
+                    "message_type": "ai_analysis_completed",
+                    "violation_date": datetime.fromtimestamp(event_timestamp).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
+                    "file_name": file_name,
+                    "bucket": self.minio_bucket_name,
+                    "ai_analysis": result.get("analysis_result", ""),
                 }
 
                 self.rabbitmq_publisher.publish_violation_message(ai_message_data)
-                logger.info(f"✅ RabbitMQ AI分析消息已发送(第二次): {ai_message_data['violation_id']}")
+                logger.info(
+                    f"✅ RabbitMQ AI分析消息已发送(第二次): {ai_message_data['violation_id']}"
+                )
                 logger.info(f"🧠 AI分析结果: {result.get('analysis_result', 'N/A')}")
             else:
                 logger.warning(f"⚠️ RabbitMQ未连接,无法发送AI分析结果")
@@ -331,22 +396,36 @@ class StorageManager:
             logger.error(f"❌ AI分析失败: {e}", exc_info=True)
 
             # 发送AI分析失败消息(如果未停止)
-            if not self._stop_flag.is_set() and self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+            if (
+                not self._stop_flag.is_set()
+                and self.rabbitmq_publisher
+                and self.rabbitmq_publisher.is_connected()
+            ):
+                # 使用UUID v7生成违规ID
+                violation_id = str(uuid7())
+
+                # 生成MinIO对象名
+                if object_name:
+                    file_name = object_name
+                else:
+                    file_name = (
+                        f"{channel_id}/{Path(video_path).name}"
+                        if video_path
+                        else f"{channel_id}/unknown.mp4"
+                    )
+
                 ai_message_data = {
-                    'violation_id': f"{channel_id}_{door_id}_{int(event_timestamp)}",
-                    'channel_id': channel_id,
-                    'door_id': door_id,
-                    'violation_type': violation_type,
-                    'timestamp': datetime.fromtimestamp(event_timestamp).strftime("%Y-%m-%d %H:%M:%S"),
-                    'video_url': video_url,
-                    'ai_analysis': {
-                        'is_violation': True,  # 分析失败时默认保留违规
-                        'analysis_result': f"AI分析失败: {str(e)}",
-                        'confidence': "低",
-                        'error': str(e)
-                    },
-                    'message_type': 'ai_analysis_completed'
+                    "violation_id": violation_id,
+                    "violation_type": violation_type,
+                    "message_type": "ai_analysis_completed",
+                    "violation_date": datetime.fromtimestamp(event_timestamp).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
+                    "file_name": file_name,
+                    "bucket": self.minio_bucket_name,
+                    "ai_analysis": f"AI分析失败: {str(e)}",
                 }
+
                 self.rabbitmq_publisher.publish_violation_message(ai_message_data)
         finally:
             # 从活跃线程列表中移除自己
@@ -355,8 +434,9 @@ class StorageManager:
                 if current_thread in self._analysis_threads:
                     self._analysis_threads.remove(current_thread)
 
-    def _save_video_to_temp(self, frames: list, fps: float, door_id: str,
-                           violation_type: str) -> Optional[str]:
+    def _save_video_to_temp(
+        self, frames: list, fps: float, door_id: str, violation_type: str
+    ) -> Optional[str]:
         """
         保存视频到临时文件
 
@@ -388,13 +468,7 @@ class StorageManager:
             # BGR转RGB
             rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames]
 
-            iio.imwrite(
-                filepath,
-                rgb_frames,
-                fps=fps,
-                codec='libx264',
-                plugin='pyav'
-            )
+            iio.imwrite(filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav")
 
             logger.info(f"视频已保存到临时文件: {filepath}")
             return filepath
@@ -403,7 +477,9 @@ class StorageManager:
             logger.error(f"保存视频到临时文件失败: {e}", exc_info=True)
             return None
 
-    def _upload_to_minio(self, video_path: str, metadata: Dict[str, Any]) -> Optional[str]:
+    def _upload_to_minio(
+        self, video_path: str, metadata: Dict[str, Any]
+    ) -> Optional[str]:
         """
         上传视频到MinIO
 
@@ -416,7 +492,9 @@ class StorageManager:
         """
         try:
             # 生成对象名
-            object_name = f"{metadata.get('channel_id', 'unknown')}/{Path(video_path).name}"
+            object_name = (
+                f"{metadata.get('channel_id', 'unknown')}/{Path(video_path).name}"
+            )
 
             # 🔍 诊断日志: 检查文件信息
             if not os.path.exists(video_path):
@@ -426,20 +504,19 @@ class StorageManager:
             file_size = os.path.getsize(video_path)
             file_size_mb = file_size / (1024 * 1024)
             logger.info(f"📁 [MinIO上传] 准备上传: {video_path}")
-            logger.info(f"📊 [MinIO上传] 文件大小: {file_size_mb:.2f}MB ({file_size} bytes)")
+            logger.info(
+                f"📊 [MinIO上传] 文件大小: {file_size_mb:.2f}MB ({file_size} bytes)"
+            )
             logger.info(f"🎯 [MinIO上传] 对象名: {object_name}")
 
             # 使用fput_object直接上传文件(更高效)
             # ⚠️ 关键修复: 必须设置content_type='video/mp4'，否则浏览器无法正确识别
-            from minio.helpers import ObjectWriteOptions
-            from datetime import timedelta
-
             upload_start = time.time()
             self.minio_manager._client.fput_object(
                 bucket_name=self.minio_bucket_name,
                 object_name=object_name,
                 file_path=video_path,
-                content_type='video/mp4'  # ✅ 设置正确的Content-Type
+                content_type="video/mp4",  # ✅ 设置正确的Content-Type
             )
             upload_time = time.time() - upload_start
 
@@ -473,7 +550,9 @@ class StorageManager:
                     logger.info(f"等待AI分析线程 {i}/{len(active_threads)} 完成...")
                     thread.join(timeout=30.0)  # 每个线程最多等待30秒
                     if thread.is_alive():
-                        logger.warning(f"⚠️ AI分析线程 {i}/{len(active_threads)} 未能在超时前完成")
+                        logger.warning(
+                            f"⚠️ AI分析线程 {i}/{len(active_threads)} 未能在超时前完成"
+                        )
                     else:
                         logger.info(f"✅ AI分析线程 {i}/{len(active_threads)} 已完成")
 
@@ -488,6 +567,7 @@ class StorageManager:
         # 清理临时文件
         try:
             import shutil
+
             if os.path.exists(self.temp_video_dir):
                 shutil.rmtree(self.temp_video_dir)
                 logger.info(f"已清理临时文件目录: {self.temp_video_dir}")
@@ -503,15 +583,12 @@ class StorageManager:
         Returns:
             健康状态字典
         """
-        status = {
-            'minio': False,
-            'rabbitmq': False
-        }
+        status = {"minio": False, "rabbitmq": False}
 
         if self.minio_manager:
-            status['minio'] = self.minio_manager.health_check()
+            status["minio"] = self.minio_manager.health_check()
 
         if self.rabbitmq_publisher:
-            status['rabbitmq'] = self.rabbitmq_publisher.health_check()
+            status["rabbitmq"] = self.rabbitmq_publisher.health_check()
 
         return status

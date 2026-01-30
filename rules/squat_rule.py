@@ -24,7 +24,9 @@ class SquatRule(BaseViolationRule):
     - 全局单一状态（不区分门区域）
     """
 
-    def __init__(self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None):
+    def __init__(
+        self, enabled: bool = True, parameters: Optional[Dict[str, Any]] = None
+    ):
         """
         初始化违规动作规则
 
@@ -36,14 +38,14 @@ class SquatRule(BaseViolationRule):
         super().__init__("squat", enabled, parameters)
 
         # 违规状态持续时间（秒）
-        self.duration_seconds = self.parameters.get('duration_seconds', 3.0)
+        self.duration_seconds = self.parameters.get("duration_seconds", 3.0)
 
         # 全局违规动作状态（单一状态，不区分门区域）
         self._violation_status = {
-            'active': False,
-            'expire_timestamp': 0.0,
-            'first_detected_timestamp': None,
-            'event_triggered': False
+            "active": False,
+            "expire_timestamp": 0.0,
+            "first_detected_timestamp": None,
+            "event_triggered": False,
         }
 
     def requires_door_area(self) -> bool:
@@ -72,10 +74,10 @@ class SquatRule(BaseViolationRule):
             logger.debug("Squat规则未启用，跳过检测")
             return None
 
-        detections = context.get('detections', [])
+        detections = context.get("detections", [])
 
         # 获取当前帧时间戳（优先使用context中的，避免时间戳跳变）
-        current_timestamp = context.get('frame_timestamp')
+        current_timestamp = context.get("frame_timestamp")
         if current_timestamp is None and detections:
             current_timestamp = detections[0].frame_timestamp
 
@@ -85,71 +87,89 @@ class SquatRule(BaseViolationRule):
 
         # 检测当前帧中是否有squat动作
         squat_detected = any(
-            detection.class_name == 'squat'
-            for detection in detections
+            detection.class_name == "squat" for detection in detections
         )
 
         # 🔍 调试日志: 打印所有检测到的类别名称
         if detections:
             detected_classes = [d.class_name for d in detections]
             logger.info(f"[Squat规则] 当前帧检测到的类别: {detected_classes}")
-            logger.info(f"[Squat规则] squat_detected={squat_detected}, active={self._violation_status['active']}, event_triggered={self._violation_status['event_triggered']}")
+            logger.info(
+                f"[Squat规则] squat_detected={squat_detected}, active={self._violation_status['active']}, event_triggered={self._violation_status['event_triggered']}"
+            )
 
         if squat_detected:
             # 检测到squat动作，延长或激活违规状态
             new_expire_time = current_timestamp + self.duration_seconds
 
-            if not self._violation_status['active']:
+            if not self._violation_status["active"]:
                 # 首次激活违规状态
-                self._violation_status['active'] = True
-                self._violation_status['first_detected_timestamp'] = current_timestamp
-                self._violation_status['expire_timestamp'] = new_expire_time
-                self._violation_status['event_triggered'] = False
-                logger.info(f"✅ [Squat规则] 违规动作状态首次激活 (将于{current_timestamp:.2f}+{self.duration_seconds}s后过期)")
+                self._violation_status["active"] = True
+                self._violation_status["first_detected_timestamp"] = current_timestamp
+                self._violation_status["expire_timestamp"] = new_expire_time
+                self._violation_status["event_triggered"] = False
+                logger.info(
+                    f"✅ [Squat规则] 违规动作状态首次激活 (将于{current_timestamp:.2f}+{self.duration_seconds}s后过期)"
+                )
             else:
                 # 已有违规状态，延长到期时间
-                if new_expire_time > self._violation_status['expire_timestamp']:
-                    self._violation_status['expire_timestamp'] = new_expire_time
-                logger.info(f"⏱️ [Squat规则] 违规动作状态延长 (event_triggered={self._violation_status['event_triggered']})")
+                if new_expire_time > self._violation_status["expire_timestamp"]:
+                    self._violation_status["expire_timestamp"] = new_expire_time
+                logger.info(
+                    f"⏱️ [Squat规则] 违规动作状态延长 (event_triggered={self._violation_status['event_triggered']})"
+                )
 
             # 检查是否需要触发违规事件（仅首次激活时触发）
-            if self._violation_status['active'] and not self._violation_status['event_triggered']:
-                self._violation_status['event_triggered'] = True
+            if (
+                self._violation_status["active"]
+                and not self._violation_status["event_triggered"]
+            ):
+                self._violation_status["event_triggered"] = True
                 logger.info(f"🚨 [Squat规则] 准备触发违规事件...")
 
                 # 统计当前检测到的squat数量
-                squat_count = sum(1 for d in detections if d.class_name == 'squat')
+                squat_count = sum(1 for d in detections if d.class_name == "squat")
 
                 details = {
-                    'duration_seconds': self.duration_seconds,
-                    'squat_count': squat_count,
-                    'description': f'识别区域检测到{squat_count}个违规动作，状态持续{self.duration_seconds}秒'
+                    "duration_seconds": self.duration_seconds,
+                    "squat_count": squat_count,
+                    "description": f"识别区域检测到{squat_count}个违规动作，状态持续{self.duration_seconds}秒",
                 }
 
                 violation_event = self.create_violation_event(
-                    door_id='global',  # 使用固定值 'global' 表示全局
-                    violation_type=self.rule_name,
-                    details=details,
-                    severity="warning"
+                    violation_type=self.rule_name, details=details, severity="warning"
                 )
 
                 # 设置事件时间戳为首次检测到的时间
-                violation_event.event_timestamp = self._violation_status['first_detected_timestamp']
+                violation_event.event_timestamp = self._violation_status[
+                    "first_detected_timestamp"
+                ]
 
-                logger.warning(f"🚨🚨🚨 [Squat规则] 触发违规事件! squat_count={squat_count}, details={details}")
+                logger.warning(
+                    f"🚨🚨🚨 [Squat规则] 触发违规事件! squat_count={squat_count}, details={details}"
+                )
                 return violation_event
             else:
-                logger.info(f"⚠️ [Squat规则] squat已检测到，但违规事件已触发过(event_triggered=True)，不再重复触发")
+                logger.info(
+                    f"⚠️ [Squat规则] squat已检测到，但违规事件已触发过(event_triggered=True)，不再重复触发"
+                )
         else:
             # 未检测到squat动作，检查状态是否过期
-            if self._violation_status['active'] and current_timestamp > self._violation_status['expire_timestamp']:
+            if (
+                self._violation_status["active"]
+                and current_timestamp > self._violation_status["expire_timestamp"]
+            ):
                 # 状态已过期，重置
-                logger.info(f"♻️ [Squat规则] 违规状态已过期，重置 (active: True -> False)")
-                self._violation_status['active'] = False
-                self._violation_status['event_triggered'] = False
-                self._violation_status['first_detected_timestamp'] = None
-            elif self._violation_status['active']:
-                logger.debug(f"⏳ [Squat规则] 违规状态仍活跃，剩余{self._violation_status['expire_timestamp']-current_timestamp:.2f}秒")
+                logger.info(
+                    f"♻️ [Squat规则] 违规状态已过期，重置 (active: True -> False)"
+                )
+                self._violation_status["active"] = False
+                self._violation_status["event_triggered"] = False
+                self._violation_status["first_detected_timestamp"] = None
+            elif self._violation_status["active"]:
+                logger.debug(
+                    f"⏳ [Squat规则] 违规状态仍活跃，剩余{self._violation_status['expire_timestamp'] - current_timestamp:.2f}秒"
+                )
 
         return None
 
@@ -163,8 +183,8 @@ class SquatRule(BaseViolationRule):
         Returns:
             是否处于违规状态
         """
-        if self._violation_status['active']:
-            return current_timestamp <= self._violation_status['expire_timestamp']
+        if self._violation_status["active"]:
+            return current_timestamp <= self._violation_status["expire_timestamp"]
         return False
 
     def get_violation_expire_time(self) -> Optional[float]:
@@ -174,8 +194,8 @@ class SquatRule(BaseViolationRule):
         Returns:
             到期时间戳，如果没有活跃状态则返回None
         """
-        if self._violation_status['active']:
-            return self._violation_status['expire_timestamp']
+        if self._violation_status["active"]:
+            return self._violation_status["expire_timestamp"]
         return None
 
     def reset_status(self) -> None:
@@ -183,9 +203,9 @@ class SquatRule(BaseViolationRule):
         重置违规状态
         """
         self._violation_status = {
-            'active': False,
-            'expire_timestamp': 0.0,
-            'first_detected_timestamp': None,
-            'event_triggered': False
+            "active": False,
+            "expire_timestamp": 0.0,
+            "first_detected_timestamp": None,
+            "event_triggered": False,
         }
         logger.debug("重置违规动作状态")

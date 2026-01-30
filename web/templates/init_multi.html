@@ -422,6 +422,62 @@
                                 <div>
                                     <label style="font-size: 12px; margin-bottom: 3px;">人员初始状态重叠阈值:</label>
                                     <input type="number" id="reverse-entry-overlap" value="0.9" min="0.5" max="1.0" step="0.05" style="font-size: 12px; padding: 4px;">
+                                    <small style="color: #999; font-size: 11px;">与门区域重叠度≥此值为"出",<此值为"入"</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                    <div class="rule-item" data-rule="prohibited_label">
+                        <div style="display: flex; align-items: center; gap: 10px;">
+                            <input type="checkbox" id="rule-prohibited-label" style="width: auto;" onchange="toggleProhibitedLabelParams()">
+                            <label for="rule-prohibited-label" style="margin: 0;">通用标签检测</label>
+                        </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            自定义检测YOLO标签，检测到指定标签即触发违规
+                        </div>
+                        <div id="prohibited-label-params" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
+                            <div style="margin-bottom: 10px;">
+                                <label style="font-size: 12px; margin-bottom: 3px;">检测标签列表(逗号分隔):</label>
+                                <input type="text" id="prohibited-labels" value="person" placeholder="如: person, car, dog" style="font-size: 12px; padding: 4px; width: 100%;">
+                                <small style="color: #999; font-size: 11px;">YOLO模型支持的标签名称，多个用逗号分隔</small>
+                            </div>
+                            <div style="margin-bottom: 10px;">
+                                <label style="font-size: 12px; margin-bottom: 3px;">违规类型名称:</label>
+                                <input type="text" id="prohibited-label-type-name" value="person_detected" placeholder="如: person_detected" style="font-size: 12px; padding: 4px; width: 100%;">
+                                <small style="color: #999; font-size: 11px;">用于标识此违规的类型名称</small>
+                            </div>
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">持续时间(秒):</label>
+                                    <input type="number" id="prohibited-label-duration" value="3.0" min="1" max="30" step="0.5" style="font-size: 12px; padding: 4px;">
+                                    <small style="color: #999; font-size: 11px;">违规状态持续时间</small>
+                                </div>
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">严重级别:</label>
+                                    <select id="prohibited-label-severity" style="font-size: 12px; padding: 4px; width: 100%;">
+                                        <option value="warning">警告</option>
+                                        <option value="serious">严重</option>
+                                        <option value="critical">紧急</option>
+                                    </select>
+                                    <small style="color: #999; font-size: 11px;">违规严重程度</small>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+                        <div style="font-size: 12px; color: #666; margin-top: 5px;">
+                            检测人员是否通过与门状态相反的方向进出(需要门区域配置)
+                        </div>
+                        <div id="reverse-entry-params" style="margin-top: 10px; padding: 10px; background: #f5f5f5; border-radius: 4px; display: none;">
+                            <div style="display: grid; grid-template-columns: 1fr 1fr; gap: 10px;">
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">门状态切换防抖帧数:</label>
+                                    <input type="number" id="reverse-entry-debounce" value="3" min="1" max="10" style="font-size: 12px; padding: 4px;">
+                                    <small style="color: #999; font-size: 11px;">连续多少帧检测到door_out才切换门状态</small>
+                                </div>
+                                <div>
+                                    <label style="font-size: 12px; margin-bottom: 3px;">人员初始状态重叠阈值:</label>
+                                    <input type="number" id="reverse-entry-overlap" value="0.9" min="0.5" max="1.0" step="0.05" style="font-size: 12px; padding: 4px;">
                                     <small style="color: #999; font-size: 11px;">与门区域重叠度≥此值为"出",&lt;此值为"入"</small>
                                 </div>
                             </div>

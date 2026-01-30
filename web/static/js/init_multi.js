@@ -756,6 +756,20 @@ async function saveConfiguration() {
             }
         });
     }
+    if (document.getElementById('rule-prohibited-label').checked) {
+        const labelsText = document.getElementById('prohibited-labels').value;
+        const labels = labelsText.split(',').map(l => l.trim()).filter(l => l);
+        violationRules.push({
+            rule_name: 'prohibited_label',
+            enabled: true,
+            parameters: {
+                prohibited_labels: labels,
+                violation_type_name: document.getElementById('prohibited-label-type-name').value,
+                duration_seconds: parseFloat(document.getElementById('prohibited-label-duration').value),
+                severity: document.getElementById('prohibited-label-severity').value
+            }
+        });
+    }
 
     // 验证所有通道都有检测区域
     const enabledChannels = channels.filter(ch => ch.enabled);
@@ -866,6 +880,15 @@ function goToMonitor() {
 function toggleReverseEntryParams() {
     const checkbox = document.getElementById('rule-reverse-entry');
     const paramsDiv = document.getElementById('reverse-entry-params');
+    if (paramsDiv) {
+        paramsDiv.style.display = checkbox.checked ? 'block' : 'none';
+    }
+}
+
+// 切换通用标签检测规则参数显示
+function toggleProhibitedLabelParams() {
+    const checkbox = document.getElementById('rule-prohibited-label');
+    const paramsDiv = document.getElementById('prohibited-label-params');
     if (paramsDiv) {
         paramsDiv.style.display = checkbox.checked ? 'block' : 'none';
     }

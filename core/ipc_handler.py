@@ -47,27 +47,27 @@ class IPCStatus:
     def to_dict(self) -> dict:
         """转换为字典"""
         return {
-            'channel_id': self.channel_id,
-            'is_running': self.is_running,
-            'frame_count': self.frame_count,
-            'violation_count': self.violation_count,
-            'fps': self.fps,
-            'last_update': self.last_update,
-            'error_count': self.error_count,
-            'last_error': self.last_error
+            "channel_id": self.channel_id,
+            "is_running": self.is_running,
+            "frame_count": self.frame_count,
+            "violation_count": self.violation_count,
+            "fps": self.fps,
+            "last_update": self.last_update,
+            "error_count": self.error_count,
+            "last_error": self.last_error,
         }
 
     @classmethod
-    def from_dict(cls, data: dict) -> 'IPCStatus':
+    def from_dict(cls, data: dict) -> "IPCStatus":
         """从字典创建"""
-        status = cls(data['channel_id'])
-        status.is_running = data.get('is_running', False)
-        status.frame_count = data.get('frame_count', 0)
-        status.violation_count = data.get('violation_count', 0)
-        status.fps = data.get('fps', 0.0)
-        status.last_update = data.get('last_update', time.time())
-        status.error_count = data.get('error_count', 0)
-        status.last_error = data.get('last_error')
+        status = cls(data["channel_id"])
+        status.is_running = data.get("is_running", False)
+        status.frame_count = data.get("frame_count", 0)
+        status.violation_count = data.get("violation_count", 0)
+        status.fps = data.get("fps", 0.0)
+        status.last_update = data.get("last_update", time.time())
+        status.error_count = data.get("error_count", 0)
+        status.last_error = data.get("last_error")
         return status
 
 
@@ -85,7 +85,13 @@ class IPCFrameBuffer:
     - 跨平台兼容性(Linux/Windows/macOS)
     """
 
-    def __init__(self, channel_id: str, shape: tuple, dtype: np.dtype = np.uint8, create: bool = True):
+    def __init__(
+        self,
+        channel_id: str,
+        shape: tuple,
+        dtype: np.dtype = np.uint8,
+        create: bool = True,
+    ):
         """
         初始化共享内存帧缓冲区
 
@@ -115,9 +121,12 @@ class IPCFrameBuffer:
                         old_shm = multiprocessing.shared_memory.SharedMemory(name=name)
                         old_shm.close()
                         old_shm.unlink()
-                        logger.info(f"✅ 已清理旧的共享内存: {name} (尝试 {attempt + 1}/{max_attempts})")
+                        logger.info(
+                            f"✅ 已清理旧的共享内存: {name} (尝试 {attempt + 1}/{max_attempts})"
+                        )
                         # Windows需要更长时间确保清理完成
                         import time
+
                         time.sleep(0.5)  # 增加到500ms
                         return True
                     except FileNotFoundError:
@@ -125,20 +134,23 @@ class IPCFrameBuffer:
                         logger.info(f"✅ 共享内存已被清理: {name}")
                         return True
                     except Exception as e:
-                        logger.warning(f"清理共享内存失败 (尝试 {attempt + 1}/{max_attempts}): {e}")
+                        logger.warning(
+                            f"清理共享内存失败 (尝试 {attempt + 1}/{max_attempts}): {e}"
+                        )
                         if attempt < max_attempts - 1:
                             import time
+
                             time.sleep(0.5)
                 return False
 
             try:
                 self._shm = multiprocessing.shared_memory.SharedMemory(
-                    name=self.shm_name,
-                    create=True,
-                    size=self.nbytes
+                    name=self.shm_name, create=True, size=self.nbytes
                 )
                 self._owned = True
-                logger.info(f"✅ 创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes, 形状: {shape}")
+                logger.info(
+                    f"✅ 创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes, 形状: {shape}"
+                )
             except FileExistsError:
                 # 共享内存已存在，先尝试清理
                 logger.warning(f"⚠️ 共享内存已存在: {self.shm_name}, 尝试清理...")
@@ -148,16 +160,16 @@ class IPCFrameBuffer:
                 for attempt in range(3):
                     try:
                         self._shm = multiprocessing.shared_memory.SharedMemory(
-                            name=self.shm_name,
-                            create=True,
-                            size=self.nbytes
+                            name=self.shm_name, create=True, size=self.nbytes
                         )
                         self._owned = True
                         logger.info(f"✅ 重新创建共享内存成功 (尝试 {attempt + 1}/3)")
                         break
                     except FileExistsError:
                         if attempt < 2:
-                            logger.warning(f"⚠️ 重新创建失败，再次清理 (尝试 {attempt + 2}/3)...")
+                            logger.warning(
+                                f"⚠️ 重新创建失败，再次清理 (尝试 {attempt + 2}/3)..."
+                            )
                             cleanup_existing_shm(self.shm_name)
                         else:
                             # 最后一次尝试失败，抛出异常
@@ -168,10 +180,12 @@ class IPCFrameBuffer:
             try:
                 self._shm = multiprocessing.shared_memory.SharedMemory(
                     name=self.shm_name,
-                    create=False  # 连接到已存在的共享内存
+                    create=False,  # 连接到已存在的共享内存
                 )
                 self._owned = False  # 不负责释放
-                logger.info(f"✅ Worker进程已连接到共享内存: {self.shm_name}, 大小: {self.nbytes} bytes")
+                logger.info(
+                    f"✅ Worker进程已连接到共享内存: {self.shm_name}, 大小: {self.nbytes} bytes"
+                )
             except FileNotFoundError:
                 logger.error(f"❌ 共享内存不存在: {self.shm_name}，主进程可能还未创建")
                 raise
@@ -194,7 +208,7 @@ class IPCFrameBuffer:
             logger.info(f"帧形状变化: {self.shape} -> {frame.shape}, 重新创建共享内存")
 
             # 关闭旧的共享内存
-            if hasattr(self, '_shm') and self._owned:
+            if hasattr(self, "_shm") and self._owned:
                 self._shm.close()
                 try:
                     self._shm.unlink()
@@ -209,9 +223,7 @@ class IPCFrameBuffer:
             # 创建新的共享内存
             self.shm_name = f"frame_buffer_{self.channel_id}"
             self._shm = multiprocessing.shared_memory.SharedMemory(
-                name=self.shm_name,
-                create=True,
-                size=self.nbytes
+                name=self.shm_name, create=True, size=self.nbytes
             )
             self._owned = True
 
@@ -233,12 +245,12 @@ class IPCFrameBuffer:
 
     def close(self):
         """关闭共享内存"""
-        if hasattr(self, '_shm'):
+        if hasattr(self, "_shm"):
             self._shm.close()
 
     def unlink(self):
         """释放共享内存"""
-        if hasattr(self, '_owned') and self._owned and hasattr(self, '_shm'):
+        if hasattr(self, "_owned") and self._owned and hasattr(self, "_shm"):
             self._shm.unlink()
             logger.debug(f"释放共享内存: {self.shm_name}")
 
@@ -289,7 +301,7 @@ class IPCHandler:
                     self.channel_id,
                     self.frame_shape,
                     dtype=np.uint8,
-                    create=False  # 先尝试连接
+                    create=False,  # 先尝试连接
                 )
             except FileNotFoundError:
                 # 共享内存不存在,创建新的(主进程)
@@ -298,7 +310,7 @@ class IPCHandler:
                     self.channel_id,
                     self.frame_shape,
                     dtype=np.uint8,
-                    create=True  # 创建新的
+                    create=True,  # 创建新的
                 )
         return self.frame_buffer
 
@@ -312,15 +324,21 @@ class IPCHandler:
             status: 通道状态对象
         """
         try:
-            self.status_queue.put({
-                'type': IPCMessage.STATUS_REPORT,
-                'channel_id': self.channel_id,
-                'data': status.to_dict(),
-                'timestamp': time.time()
-            }, block=False)
+            self.status_queue.put(
+                {
+                    "type": IPCMessage.STATUS_REPORT,
+                    "channel_id": self.channel_id,
+                    "data": status.to_dict(),
+                    "timestamp": time.time(),
+                },
+                block=False,
+            )
         except Exception as e:
             import traceback
-            logger.warning(f"状态报告失败: {type(e).__name__}: {e}\n{traceback.format_exc()}")
+
+            logger.warning(
+                f"状态报告失败: {type(e).__name__}: {e}\n{traceback.format_exc()}"
+            )
 
     def report_error(self, error_message: str, traceback_str: str = ""):
         """
@@ -331,26 +349,29 @@ class IPCHandler:
             traceback_str: 错误堆栈
         """
         try:
-            self.status_queue.put({
-                'type': IPCMessage.ERROR_REPORT,
-                'channel_id': self.channel_id,
-                'data': {
-                    'error': error_message,
-                    'traceback': traceback_str
+            self.status_queue.put(
+                {
+                    "type": IPCMessage.ERROR_REPORT,
+                    "channel_id": self.channel_id,
+                    "data": {"error": error_message, "traceback": traceback_str},
+                    "timestamp": time.time(),
                 },
-                'timestamp': time.time()
-            }, block=False)
+                block=False,
+            )
         except Exception as e:
             logger.error(f"错误报告失败: {e}")
 
     def send_heartbeat(self):
         """Worker发送心跳"""
         try:
-            self.status_queue.put({
-                'type': IPCMessage.HEARTBEAT,
-                'channel_id': self.channel_id,
-                'timestamp': time.time()
-            }, block=False)
+            self.status_queue.put(
+                {
+                    "type": IPCMessage.HEARTBEAT,
+                    "channel_id": self.channel_id,
+                    "timestamp": time.time(),
+                },
+                block=False,
+            )
         except Exception as e:
             logger.debug(f"心跳发送失败: {e}")
 
@@ -361,48 +382,62 @@ class IPCHandler:
         当本地视频文件播放结束时调用，通知主进程该通道已结束
         """
         try:
-            self.status_queue.put({
-                'type': IPCMessage.VIDEO_FINISHED,
-                'channel_id': self.channel_id,
-                'timestamp': time.time(),
-                'data': {
-                    'reason': 'video_file_ended',
-                    'message': f'通道 {self.channel_id} 视频播放完毕'
-                }
-            }, block=False)
+            self.status_queue.put(
+                {
+                    "type": IPCMessage.VIDEO_FINISHED,
+                    "channel_id": self.channel_id,
+                    "timestamp": time.time(),
+                    "data": {
+                        "reason": "video_file_ended",
+                        "message": f"通道 {self.channel_id} 视频播放完毕",
+                    },
+                },
+                block=False,
+            )
             logger.info(f"视频结束通知已发送: {self.channel_id}")
         except Exception as e:
             logger.error(f"视频结束通知发送失败: {e}")
 
-    def report_violation_event(self, door_id: str, violation_type: str,
-                               frames: list, fps: float, timestamp: float):
+    def report_violation_event(
+        self,
+        violation_type: str,
+        frames: list,
+        fps: float,
+        timestamp: float,
+        door_id: Optional[str] = None,
+    ):
         """
         Worker报告违规事件到主进程
 
         Args:
-            door_id: 门ID
             violation_type: 违规类型
             frames: 视频帧列表 (numpy数组)
             fps: 帧率
             timestamp: 事件时间戳
+            door_id: 门ID（可选，只有特定规则如逆向闯入、多人通行才使用）
         """
         try:
             # 将numpy帧转换为列表(可序列化)
             frames_list = [frame.tolist() for frame in frames]
 
-            self.status_queue.put({
-                'type': IPCMessage.VIOLATION_EVENT,
-                'channel_id': self.channel_id,
-                'timestamp': time.time(),
-                'data': {
-                    'door_id': door_id,
-                    'violation_type': violation_type,
-                    'frames': frames_list,
-                    'fps': fps,
-                    'event_timestamp': timestamp
-                }
-            }, block=False)
-            logger.debug(f"违规事件已发送: {self.channel_id} - {door_id} - {violation_type}")
+            event_data = {
+                "type": IPCMessage.VIOLATION_EVENT,
+                "channel_id": self.channel_id,
+                "timestamp": time.time(),
+                "data": {
+                    "violation_type": violation_type,
+                    "frames": frames_list,
+                    "fps": fps,
+                    "event_timestamp": timestamp,
+                },
+            }
+
+            # 只有存在door_id时才添加到数据
+            if door_id is not None:
+                event_data["data"]["door_id"] = door_id
+
+            self.status_queue.put(event_data, block=False)
+            logger.debug(f"违规事件已发送: {self.channel_id} - {violation_type}")
         except Exception as e:
             logger.error(f"违规事件发送失败: {e}")
 
@@ -441,22 +476,28 @@ class IPCHandler:
     def send_stop_command(self):
         """主进程发送停止命令"""
         try:
-            self.control_queue.put({
-                'type': IPCMessage.STOP_COMMAND,
-                'channel_id': self.channel_id,
-                'timestamp': time.time()
-            }, block=False)
+            self.control_queue.put(
+                {
+                    "type": IPCMessage.STOP_COMMAND,
+                    "channel_id": self.channel_id,
+                    "timestamp": time.time(),
+                },
+                block=False,
+            )
         except Exception as e:
             logger.error(f"发送停止命令失败: {e}")
 
     def send_restart_command(self):
         """主进程发送重启命令"""
         try:
-            self.control_queue.put({
-                'type': IPCMessage.RESTART_COMMAND,
-                'channel_id': self.channel_id,
-                'timestamp': time.time()
-            }, block=False)
+            self.control_queue.put(
+                {
+                    "type": IPCMessage.RESTART_COMMAND,
+                    "channel_id": self.channel_id,
+                    "timestamp": time.time(),
+                },
+                block=False,
+            )
         except Exception as e:
             logger.error(f"发送重启命令失败: {e}")
 
@@ -487,7 +528,7 @@ if __name__ == "__main__":
 
     logging.basicConfig(
         level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
     # 测试共享内存帧缓冲区

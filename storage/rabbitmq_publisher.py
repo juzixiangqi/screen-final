@@ -19,9 +19,18 @@ logger = logging.getLogger(__name__)
 class RabbitMQPublisher:
     """RabbitMQ消息发布器 - 支持同步和异步发送"""
 
-    def __init__(self, host: str, port: int, username: str, password: str,
-                 virtual_host: str = "/", exchange: str = "vision.test",
-                 max_retries: int = 3, retry_delay: int = 2, enable_async: bool = True):
+    def __init__(
+        self,
+        host: str,
+        port: int,
+        username: str,
+        password: str,
+        virtual_host: str = "/",
+        exchange: str = "vision.test",
+        max_retries: int = 3,
+        retry_delay: int = 2,
+        enable_async: bool = True,
+    ):
         """
         初始化RabbitMQ发布器
 
@@ -74,7 +83,7 @@ class RabbitMQPublisher:
                 virtual_host=self.virtual_host,
                 credentials=credentials,
                 heartbeat=600,
-                blocked_connection_timeout=300
+                blocked_connection_timeout=300,
             )
 
             self._connection = pika.BlockingConnection(parameters)
@@ -82,9 +91,7 @@ class RabbitMQPublisher:
 
             # 声明交换机(fanout广播模式)
             self._channel.exchange_declare(
-                exchange=self.exchange,
-                exchange_type='fanout',
-                durable=True
+                exchange=self.exchange, exchange_type="fanout", durable=True
             )
 
             self._connected = True
@@ -98,7 +105,7 @@ class RabbitMQPublisher:
                 self._worker_thread = threading.Thread(
                     target=self._async_send_worker,
                     name="RabbitMQAsyncSender",
-                    daemon=True
+                    daemon=True,
                 )
                 self._worker_thread.start()
                 logger.info("RabbitMQ异步发送工作线程已启动")
@@ -147,10 +154,14 @@ class RabbitMQPublisher:
 
         try:
             self._message_queue.put_nowait(violation_data)
-            logger.debug(f"违规消息已加入异步发送队列: {violation_data.get('violation_id')}")
+            logger.debug(
+                f"违规消息已加入异步发送队列: {violation_data.get('violation_id')}"
+            )
             return True
         except queue_module.Full:
-            logger.error(f"RabbitMQ消息队列已满(容量1000),丢弃消息: {violation_data.get('violation_id')}")
+            logger.error(
+                f"RabbitMQ消息队列已满(容量1000),丢弃消息: {violation_data.get('violation_id')}"
+            )
             return False
 
     def _send_sync(self, violation_data: Dict[str, Any]) -> bool:
@@ -187,22 +198,26 @@ class RabbitMQPublisher:
             try:
                 properties = pika.BasicProperties(
                     delivery_mode=2,  # 持久化消息
-                    content_type='application/json'
+                    content_type="application/json",
                 )
 
                 # fanout交换机不需要routing_key
                 self._channel.basic_publish(
                     exchange=self.exchange,
-                    routing_key='',  # fanout交换机忽略routing_key
+                    routing_key="",  # fanout交换机忽略routing_key
                     body=message,
-                    properties=properties
+                    properties=properties,
                 )
 
-                logger.info(f"成功发送违规消息到RabbitMQ交换机: {violation_data.get('violation_id')}")
+                logger.info(
+                    f"成功发送违规消息到RabbitMQ交换机: {violation_data.get('violation_id')}"
+                )
                 return True
 
             except Exception as e:
-                logger.warning(f"发送消息失败 (尝试 {attempt + 1}/{self.max_retries}): {e}")
+                logger.warning(
+                    f"发送消息失败 (尝试 {attempt + 1}/{self.max_retries}): {e}"
+                )
 
                 if attempt < self.max_retries - 1:
                     # 尝试重连
@@ -213,7 +228,9 @@ class RabbitMQPublisher:
                         logger.error("重连失败")
                         continue
                 else:
-                    logger.error(f"发送消息最终失败,已达到最大重试次数: {self.max_retries}")
+                    logger.error(
+                        f"发送消息最终失败,已达到最大重试次数: {self.max_retries}"
+                    )
                     return False
 
         return False
@@ -239,7 +256,9 @@ class RabbitMQPublisher:
                 else:
                     dropped_messages += 1
                     if dropped_messages > 10:
-                        logger.error(f"连续{dropped_messages}条消息发送失败,可能存在连接问题")
+                        logger.error(
+                            f"连续{dropped_messages}条消息发送失败,可能存在连接问题"
+                        )
 
                 # 标记任务完成
                 self._message_queue.task_done()
@@ -276,13 +295,13 @@ class RabbitMQPublisher:
     def health_check(self) -> bool:
         """
         执行健康检查，验证连接是否正常
-        
+
         Returns:
             连接是否健康
         """
         if not self._connected or not self._connection:
             return False
-        
+
         try:
             # 检查连接是否开放
             if self._connection.is_closed:
@@ -298,13 +317,13 @@ class RabbitMQPublisher:
     def ensure_connected(self) -> bool:
         """
         确保连接可用，如果断开则尝试重连
-        
+
         Returns:
             连接是否可用
         """
         if self.health_check():
             return True
-        
+
         logger.info("尝试重新连接RabbitMQ...")
         return self._reconnect()
 
@@ -317,8 +336,16 @@ class RabbitMQPublisher:
 
             # 等待队列清空(最多等待5秒)
             if self._message_queue.unfinished_tasks > 0:
-                logger.info(f"等待{self._message_queue.unfinished_tasks}条消息发送完成...")
-                self._message_queue.join(timeout=5)
+                logger.info(
+                    f"等待{self._message_queue.unfinished_tasks}条消息发送完成..."
+                )
+                # Queue.join() 不支持 timeout 参数，使用循环检查
+                wait_start = time.time()
+                while (
+                    self._message_queue.unfinished_tasks > 0
+                    and time.time() - wait_start < 5
+                ):
+                    time.sleep(0.1)
 
             # 等待线程结束(最多等待3秒)
             if self._worker_thread.is_alive():

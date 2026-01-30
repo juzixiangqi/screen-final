@@ -20,8 +20,13 @@ logger = logging.getLogger(__name__)
 class VideoBuffer:
     """视频循环缓冲区 - 优化版,支持批处理减少锁竞争"""
 
-    def __init__(self, buffer_duration: int, fps: float, max_buffer_size_mb: int = 500,
-                 batch_size: int = 10):
+    def __init__(
+        self,
+        buffer_duration: int,
+        fps: float,
+        max_buffer_size_mb: int = 500,
+        batch_size: int = 10,
+    ):
         """
         初始化视频缓冲区
 
@@ -48,7 +53,9 @@ class VideoBuffer:
         self._pending_frames = []
         self._batch_size = batch_size
 
-        logger.info(f"初始化视频缓冲区: {buffer_duration}秒, {self.max_frames}帧, 批处理大小={batch_size}")
+        logger.info(
+            f"初始化视频缓冲区: {buffer_duration}秒, {self.max_frames}帧, 批处理大小={batch_size}"
+        )
 
     def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
         """
@@ -85,7 +92,7 @@ class VideoBuffer:
         用于违规事件触发时,确保所有帧都已保存
         """
         self._flush_pending_frames()
-    
+
     def get_buffer_frames(self) -> list:
         """
         获取缓冲区中的所有帧 (自动刷新待处理帧)
@@ -99,7 +106,9 @@ class VideoBuffer:
         with self.lock:
             return list(self.buffer)
 
-    def get_frames_around_timestamp(self, target_timestamp: float, pre_seconds: float, post_seconds: float) -> list:
+    def get_frames_around_timestamp(
+        self, target_timestamp: float, pre_seconds: float, post_seconds: float
+    ) -> list:
         """
         获取指定时间戳周围的视频帧 (自动刷新待处理帧)
 
@@ -129,7 +138,7 @@ class VideoBuffer:
                     selected_frames.append((frame, timestamp))
 
             return selected_frames
-    
+
     def clear(self) -> None:
         """清空缓冲区"""
         self._flush_pending_frames()  # 先刷新待处理帧
@@ -179,22 +188,29 @@ class VideoBuffer:
                 total_size_mb = 0.0
 
             return {
-                'frame_count': frame_count,
-                'pending_frames': pending_count,
-                'total_size_mb': total_size_mb,
-                'max_frames': self.max_frames,
-                'usage_percent': (frame_count / self.max_frames * 100) if self.max_frames > 0 else 0
+                "frame_count": frame_count,
+                "pending_frames": pending_count,
+                "total_size_mb": total_size_mb,
+                "max_frames": self.max_frames,
+                "usage_percent": (frame_count / self.max_frames * 100)
+                if self.max_frames > 0
+                else 0,
             }
 
 
 class VideoSaver:
     """视频保存器"""
-    
-    def __init__(self, output_path: str, video_codec: str = "H264", 
-                 video_quality: int = 23, enable_ai_analysis: bool = True):
+
+    def __init__(
+        self,
+        output_path: str,
+        video_codec: str = "H264",
+        video_quality: int = 23,
+        enable_ai_analysis: bool = True,
+    ):
         """
         初始化视频保存器
-        
+
         Args:
             output_path: 输出路径
             video_codec: 视频编码格式
@@ -206,27 +222,32 @@ class VideoSaver:
             # 相对路径基于项目根目录
             project_root = os.path.dirname(os.path.dirname(os.path.abspath(__file__)))
             output_path = os.path.join(project_root, output_path)
-        
+
         self.output_path = output_path
         self.video_codec = video_codec
         self.video_quality = video_quality
         self.enable_ai_analysis = enable_ai_analysis
-        
+
         # 确保输出目录存在
         os.makedirs(output_path, exist_ok=True)
-        
+
         logger.info(f"初始化视频保存器: {output_path}, AI分析: {enable_ai_analysis}")
-    
-    def save_violation_video(self, frames: list, door_id: str, violation_type: str,
-                            fps: float = 30.0) -> Optional[str]:
+
+    def save_violation_video(
+        self,
+        frames: list,
+        violation_type: str,
+        fps: float = 30.0,
+        door_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         保存违规视频（使用H.264编码，浏览器兼容）
 
         Args:
             frames: 帧列表，每个元素为(frame, timestamp)
-            door_id: 门编号
             violation_type: 违规类型
             fps: 视频帧率
+            door_id: 门编号（可选，用于文件名标识）
 
         Returns:
             保存的文件路径，失败返回None
@@ -245,23 +266,21 @@ class VideoSaver:
             violation_prefix = violation_type_manager.get_code_prefix(violation_type)
 
             timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-            filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
+            # 如果提供了door_id，则包含在文件名中
+            if door_id:
+                filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
+            else:
+                filename = f"{violation_prefix}_{timestamp_str}.mp4"
             filepath = os.path.join(self.output_path, filename)
 
             # 使用 imageio + ffmpeg 保存 H.264 编码视频
             # OpenCV 的帧是 BGR 格式，需要转换为 RGB
             rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
-            
-            iio.imwrite(
-                filepath,
-                rgb_frames,
-                fps=fps,
-                codec='libx264',
-                plugin='pyav'
-            )
-            
+
+            iio.imwrite(filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav")
+
             logger.info(f"违规视频已保存(H.264): {filepath}")
-            
+
             # 触发AI分析
             if self.enable_ai_analysis:
                 self._submit_for_analysis(filepath, violation_type)
@@ -271,17 +290,22 @@ class VideoSaver:
         except Exception as e:
             logger.error(f"保存违规视频失败: {e}")
             return None
-    
-    def save_violation_video_async(self, frames: list, door_id: str,
-                                   violation_type: str, fps: float = 30.0) -> Optional[str]:
+
+    def save_violation_video_async(
+        self,
+        frames: list,
+        violation_type: str,
+        fps: float = 30.0,
+        door_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         异步保存违规视频，返回预生成的完整文件路径
 
         Args:
             frames: 帧列表
-            door_id: 门编号
             violation_type: 违规类型
             fps: 视频帧率
+            door_id: 门编号（可选，用于文件名标识）
 
         Returns:
             完整文件路径(包含路径)
@@ -292,9 +316,16 @@ class VideoSaver:
 
         # 🔍 诊断日志: 记录关键参数
         logger.info(f"🎬 [视频保存] 准备保存违规视频")
-        logger.info(f"📊 [视频保存] door_id={door_id}, violation_type={violation_type}")
+        if door_id:
+            logger.info(
+                f"📊 [视频保存] door_id={door_id}, violation_type={violation_type}"
+            )
+        else:
+            logger.info(f"📊 [视频保存] violation_type={violation_type}")
         logger.info(f"🎞️ [视频保存] 帧数={len(frames)}, fps={fps}")
-        logger.info(f"📐 [视频保存] 第一帧尺寸={frames[0][0].shape if frames else 'N/A'}")
+        logger.info(
+            f"📐 [视频保存] 第一帧尺寸={frames[0][0].shape if frames else 'N/A'}"
+        )
 
         # ✅ 使用统一的违规类型管理器获取文件名前缀
         from rules.violation_types import get_violation_type_manager
@@ -303,7 +334,11 @@ class VideoSaver:
         violation_prefix = violation_type_manager.get_code_prefix(violation_type)
 
         timestamp_str = datetime.now().strftime("%Y%m%d_%H%M%S_%f")[:-3]
-        filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
+        # 如果提供了door_id，则包含在文件名中
+        if door_id:
+            filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
+        else:
+            filename = f"{violation_prefix}_{timestamp_str}.mp4"
         filepath = os.path.join(self.output_path, filename)
 
         logger.info(f"📁 [视频保存] 输出路径: {filepath}")
@@ -315,18 +350,18 @@ class VideoSaver:
 
                 # 使用 imageio + ffmpeg 保存 H.264 编码视频
                 # OpenCV 的帧是 BGR 格式，需要转换为 RGB
-                rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
+                rgb_frames = [
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames
+                ]
 
                 logger.info(f"🎥 [视频保存] 开始编码: {filepath}")
-                logger.info(f"⚙️ [视频保存] 编码参数: fps={fps}, codec=libx264, frames={len(rgb_frames)}")
+                logger.info(
+                    f"⚙️ [视频保存] 编码参数: fps={fps}, codec=libx264, frames={len(rgb_frames)}"
+                )
 
                 save_start = time.time()
                 iio.imwrite(
-                    filepath,
-                    rgb_frames,
-                    fps=fps,
-                    codec='libx264',
-                    plugin='pyav'
+                    filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav"
                 )
                 save_time = time.time() - save_start
 
@@ -352,17 +387,18 @@ class VideoSaver:
         thread.start()
 
         return filepath  # ✅ 返回完整文件路径
-    
+
     def _submit_for_analysis(self, video_path: str, violation_type: str) -> None:
         """
         提交视频到AI分析队列
-        
+
         Args:
             video_path: 视频文件路径
             violation_type: 违规类型
         """
         try:
             from core.video_analysis_service import submit_video_for_analysis
+
             submit_video_for_analysis(video_path, violation_type)
             logger.debug(f"视频已提交AI分析: {os.path.basename(video_path)}")
         except Exception as e:
@@ -371,13 +407,20 @@ class VideoSaver:
 
 class BufferManager:
     """缓冲管理器"""
-    
-    def __init__(self, buffer_duration: int, fps: float, output_path: str,
-                 video_codec: str = "H264", video_quality: int = 23,
-                 max_buffer_size_mb: int = 500, enable_ai_analysis: bool = True):
+
+    def __init__(
+        self,
+        buffer_duration: int,
+        fps: float,
+        output_path: str,
+        video_codec: str = "H264",
+        video_quality: int = 23,
+        max_buffer_size_mb: int = 500,
+        enable_ai_analysis: bool = True,
+    ):
         """
         初始化缓冲管理器
-        
+
         Args:
             buffer_duration: 缓冲时长（秒）
             fps: 视频帧率
@@ -388,59 +431,74 @@ class BufferManager:
             enable_ai_analysis: 是否启用AI分析
         """
         self.video_buffer = VideoBuffer(buffer_duration, fps, max_buffer_size_mb)
-        self.video_saver = VideoSaver(output_path, video_codec, video_quality, enable_ai_analysis)
+        self.video_saver = VideoSaver(
+            output_path, video_codec, video_quality, enable_ai_analysis
+        )
         self.fps = fps
-    
+
     def add_frame(self, frame: np.ndarray, timestamp: float) -> None:
         """
         添加帧到缓冲区
-        
+
         Args:
             frame: 视频帧
             timestamp: 时间戳
         """
         self.video_buffer.add_frame(frame, timestamp)
-    
-    def save_violation(self, door_id: str, violation_type: str) -> Optional[str]:
+
+    def save_violation(
+        self, violation_type: str, door_id: Optional[str] = None
+    ) -> Optional[str]:
         """
         保存违规视频
-        
+
         Args:
-            door_id: 门编号
             violation_type: 违规类型
-            
+            door_id: 门编号（可选，用于文件名标识）
+
         Returns:
             保存的文件路径
         """
         frames = self.video_buffer.get_buffer_frames()
-        return self.video_saver.save_violation_video(frames, door_id, violation_type, self.fps)
-    
-    def save_violation_async(self, door_id: str, violation_type: str) -> Optional[str]:
+        return self.video_saver.save_violation_video(
+            frames, violation_type, self.fps, door_id
+        )
+
+    def save_violation_async(
+        self, violation_type: str, door_id: Optional[str] = None
+    ) -> Optional[str]:
         """
         异步保存违规视频
 
         Args:
-            door_id: 门编号
             violation_type: 违规类型
-            
+            door_id: 门编号（可选，用于文件名标识）
+
         Returns:
             预生成的文件名
         """
         frames = self.video_buffer.get_buffer_frames()
-        return self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+        return self.video_saver.save_violation_video_async(
+            frames, violation_type, self.fps, door_id
+        )
 
-    def save_violation_with_timestamp(self, door_id: str, violation_type: str,
-                                     target_timestamp: float, pre_seconds: float,
-                                     post_seconds: float) -> Optional[str]:
+    def save_violation_with_timestamp(
+        self,
+        violation_type: str,
+        target_timestamp: float,
+        pre_seconds: float,
+        post_seconds: float,
+        door_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         根据时间戳保存违规视频（保存指定时间范围内的帧）
 
         Args:
-            door_id: 门编号
             violation_type: 违规类型
             target_timestamp: 目标时间戳
             pre_seconds: 目标时间之前的秒数
             post_seconds: 目标时间之后的秒数
+            door_id: 门编号（可选，用于文件名标识）
 
         Returns:
             保存的文件路径，失败返回None
@@ -448,20 +506,27 @@ class BufferManager:
         frames = self.video_buffer.get_frames_around_timestamp(
             target_timestamp, pre_seconds, post_seconds
         )
-        return self.video_saver.save_violation_video(frames, door_id, violation_type, self.fps)
+        return self.video_saver.save_violation_video(
+            frames, violation_type, self.fps, door_id
+        )
 
-    def save_violation_with_timestamp_async(self, door_id: str, violation_type: str,
-                                           target_timestamp: float, pre_seconds: float,
-                                           post_seconds: float) -> Optional[str]:
+    def save_violation_with_timestamp_async(
+        self,
+        violation_type: str,
+        target_timestamp: float,
+        pre_seconds: float,
+        post_seconds: float,
+        door_id: Optional[str] = None,
+    ) -> Optional[str]:
         """
         根据时间戳异步保存违规视频
 
         Args:
-            door_id: 门编号
             violation_type: 违规类型
             target_timestamp: 目标时间戳
             pre_seconds: 目标时间之前的秒数
             post_seconds: 目标时间之后的秒数
+            door_id: 门编号（可选，用于文件名标识）
 
         Returns:
             预生成的文件名
@@ -469,10 +534,13 @@ class BufferManager:
         frames = self.video_buffer.get_frames_around_timestamp(
             target_timestamp, pre_seconds, post_seconds
         )
-        return self.video_saver.save_violation_video_async(frames, door_id, violation_type, self.fps)
+        return self.video_saver.save_violation_video_async(
+            frames, violation_type, self.fps, door_id
+        )
 
-    def get_frames_around_timestamp(self, target_timestamp: float, pre_seconds: float,
-                                     post_seconds: float) -> list:
+    def get_frames_around_timestamp(
+        self, target_timestamp: float, pre_seconds: float, post_seconds: float
+    ) -> list:
         """
         从缓冲区获取指定时间范围内的帧
 
@@ -491,14 +559,14 @@ class BufferManager:
     def get_buffer_status(self) -> dict:
         """
         获取缓冲区状态
-        
+
         Returns:
             状态字典
         """
         frame_count, size_mb = self.video_buffer.get_buffer_size()
         return {
-            'frame_count': frame_count,
-            'size_mb': round(size_mb, 2),
-            'max_frames': self.video_buffer.max_frames,
-            'max_size_mb': self.video_buffer.max_buffer_size_mb
+            "frame_count": frame_count,
+            "size_mb": round(size_mb, 2),
+            "max_frames": self.video_buffer.max_frames,
+            "max_size_mb": self.video_buffer.max_buffer_size_mb,
         }

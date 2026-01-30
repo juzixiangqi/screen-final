@@ -201,6 +201,32 @@
 
 ---
 
+---
+
+## 测试文档
+
+### 手动测试指南
+- **MANUAL_TEST_GUIDE.md** - Person违规检测完整测试手册
+- **TEST_CHECKLIST.md** - 可打印的快速测试检查表
+
+### 验证脚本
+目录: `../verification_scripts/`
+
+| 脚本 | 用途 |
+|------|------|
+| `check_rabbitmq.py` | 检查RabbitMQ消息 |
+| `check_minio.py` | 检查MinIO文件 |
+| `check_local_videos.py` | 检查本地视频 |
+| `generate_report.py` | 生成完整测试报告 |
+
+**使用方法**:
+```bash
+# 一键生成测试报告
+uv run python verification_scripts/generate_report.py
+```
+
+---
+
 **维护者**: Claude Code
-**最后更新**: 2025-01-26
-**版本**: 1.0.0
+**最后更新**: 2026-01-30
+**版本**: 1.1.0
