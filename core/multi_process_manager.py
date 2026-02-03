@@ -117,7 +117,7 @@ class MultiProcessManager:
         self._lock = threading.Lock()
 
         # 存储管理器(在主进程中管理MinIO和RabbitMQ)
-        self.storage_manager: Optional['StorageManager'] = None
+        self.storage_manager: Optional["StorageManager"] = None
 
     def start_all_workers(self) -> bool:
         """
@@ -130,10 +130,10 @@ class MultiProcessManager:
             logger.warning("多进程管理器已在运行")
             return True
 
-        logger.info(f"{'='*60}")
+        logger.info(f"{'=' * 60}")
         logger.info(f"启动多进程监控引擎")
         logger.info(f"通道数量: {len(self.config.channels)}")
-        logger.info(f"{'='*60}")
+        logger.info(f"{'=' * 60}")
 
         # 过滤启用的通道
         enabled_channels = [ch for ch in self.config.channels if ch.enabled]
@@ -152,17 +152,13 @@ class MultiProcessManager:
         # 启动监控线程
         self.is_running = True
         self.monitor_thread = threading.Thread(
-            target=self._monitor_workers,
-            name="ProcessMonitor",
-            daemon=True
+            target=self._monitor_workers, name="ProcessMonitor", daemon=True
         )
         self.monitor_thread.start()
 
         # 启动状态收集线程
         self.status_thread = threading.Thread(
-            target=self._collect_status,
-            name="StatusCollector",
-            daemon=True
+            target=self._collect_status, name="StatusCollector", daemon=True
         )
         self.status_thread.start()
 
@@ -171,22 +167,22 @@ class MultiProcessManager:
         from storage.storage_manager import StorageManager
 
         minio_config = {
-            'minio_endpoint': self.config.common.minio_endpoint,
-            'minio_access_key': self.config.common.minio_access_key,
-            'minio_secret_key': self.config.common.minio_secret_key,
-            'minio_bucket_name': self.config.common.minio_bucket_name,
-            'minio_secure': self.config.common.minio_secure
+            "minio_endpoint": self.config.common.minio_endpoint,
+            "minio_access_key": self.config.common.minio_access_key,
+            "minio_secret_key": self.config.common.minio_secret_key,
+            "minio_bucket_name": self.config.common.minio_bucket_name,
+            "minio_secure": self.config.common.minio_secure,
         }
 
         rabbitmq_config = {
-            'rabbitmq_host': self.config.common.rabbitmq_host,
-            'rabbitmq_port': self.config.common.rabbitmq_port,
-            'rabbitmq_username': self.config.common.rabbitmq_username,
-            'rabbitmq_password': self.config.common.rabbitmq_password,
-            'rabbitmq_exchange': self.config.common.rabbitmq_exchange,
-            'rabbitmq_virtual_host': self.config.common.rabbitmq_virtual_host,
-            'message_max_retries': 3,
-            'message_retry_delay': 2
+            "rabbitmq_host": self.config.common.rabbitmq_host,
+            "rabbitmq_port": self.config.common.rabbitmq_port,
+            "rabbitmq_username": self.config.common.rabbitmq_username,
+            "rabbitmq_password": self.config.common.rabbitmq_password,
+            "rabbitmq_exchange": self.config.common.rabbitmq_exchange,
+            "rabbitmq_virtual_host": self.config.common.rabbitmq_virtual_host,
+            "message_max_retries": 3,
+            "message_retry_delay": 2,
         }
 
         self.storage_manager = StorageManager(
@@ -194,7 +190,7 @@ class MultiProcessManager:
             rabbitmq_config,
             enable_ai_analysis=self.config.common.enable_ai_analysis,
             ai_analysis_frames=self.config.common.ai_analysis_frames,
-            glm_api_key=self.config.common.glm_api_key
+            glm_api_key=self.config.common.glm_api_key,
         )
         self.storage_manager.start()
 
@@ -221,21 +217,25 @@ class MultiProcessManager:
                 del self.ipc_handlers[channel_id]
                 # Windows需要额外等待,确保共享内存完全释放
                 import time
+
                 time.sleep(1.0)
 
             # 步骤2: 先读取第一帧获取视频分辨率
             video_shape = None
             try:
                 from core.video_input import VideoInput
+
                 temp_video = VideoInput(
                     source_type=channel_config.video_source.type,
-                    source_path=channel_config.video_source.path
+                    source_path=channel_config.video_source.path,
                 )
                 if temp_video.start():
                     ret, first_frame, _ = temp_video.read()
                     if ret and first_frame is not None:
                         video_shape = first_frame.shape
-                        logger.info(f"📹 检测到视频分辨率: {channel_id} -> {video_shape}")
+                        logger.info(
+                            f"📹 检测到视频分辨率: {channel_id} -> {video_shape}"
+                        )
                     temp_video.stop()
             except Exception as e:
                 logger.warning(f"⚠️ 无法预读取视频帧: {e}，使用默认分辨率")
@@ -253,14 +253,16 @@ class MultiProcessManager:
                 channel_config=channel_config,
                 common_config=self.config.common,
                 worker_id=len(self.workers) + 1,
-                ipc=ipc  # 传递IPC处理器,确保进程间共享
+                ipc=ipc,  # 传递IPC处理器,确保进程间共享
             )
 
             # 启动进程
             worker.start()
             self.workers[channel_id] = worker
 
-            logger.info(f"✅ Worker已启动: {channel_id} (PID: {worker.pid}), 共享内存: {frame_shape}")
+            logger.info(
+                f"✅ Worker已启动: {channel_id} (PID: {worker.pid}), 共享内存: {frame_shape}"
+            )
             return True
 
         except Exception as e:
@@ -286,7 +288,9 @@ class MultiProcessManager:
                             # 清理该通道，不重启
                             self._cleanup_finished_channel(channel_id)
                         else:
-                            logger.error(f"检测到Worker崩溃: {channel_id} (PID: {worker.pid})")
+                            logger.error(
+                                f"检测到Worker崩溃: {channel_id} (PID: {worker.pid})"
+                            )
                             self._handle_crashed_worker(channel_id, worker)
 
                 # 休眠1秒
@@ -323,7 +327,7 @@ class MultiProcessManager:
                         break
 
                     message_count += 1
-                    msg_type = report.get('type')
+                    msg_type = report.get("type")
 
                     logger.info(f"📨 [drain] 从 {channel_id} 读取消息: {msg_type}")
 
@@ -334,7 +338,9 @@ class MultiProcessManager:
                     break
 
             if message_count > 0:
-                logger.info(f"✅ [drain] 从 {channel_id} 处理了 {message_count} 条待处理消息")
+                logger.info(
+                    f"✅ [drain] 从 {channel_id} 处理了 {message_count} 条待处理消息"
+                )
 
         except Exception as e:
             logger.warning(f"读取待处理IPC消息失败: {channel_id}, 错误: {e}")
@@ -342,18 +348,18 @@ class MultiProcessManager:
     def _cleanup_finished_channel(self, channel_id: str):
         """
         清理正常结束的通道
-        
+
         Args:
             channel_id: 通道ID
         """
         # 从工作器字典中移除
         if channel_id in self.workers:
             del self.workers[channel_id]
-        
+
         # 清理IPC（保留以便获取最后状态）
         # if channel_id in self.ipc_handlers:
         #     self.ipc_handlers[channel_id].cleanup()
-        
+
         logger.info(f"✅ 通道{channel_id}已正常结束并清理")
 
     def _handle_crashed_worker(self, channel_id: str, worker: ChannelWorker):
@@ -392,7 +398,9 @@ class MultiProcessManager:
             return
 
         # 重启Worker
-        logger.info(f"正在重启Worker: {channel_id} (第{self.process_monitor.restart_attempts[channel_id]}次)")
+        logger.info(
+            f"正在重启Worker: {channel_id} (第{self.process_monitor.restart_attempts[channel_id]}次)"
+        )
         time.sleep(2)  # 等待2秒,避免快速重启
 
         if self._start_worker(channel_config):
@@ -421,7 +429,7 @@ class MultiProcessManager:
                             break
 
                         msg_count += 1
-                        msg_type = report.get('type')
+                        msg_type = report.get("type")
 
                         # 🔴 重要: 确保打印所有消息类型,不要使用logger.debug
                         logger.info(f"📨 主进程收到消息: {msg_type} from {channel_id}")
@@ -447,18 +455,18 @@ class MultiProcessManager:
         Args:
             report: 状态报告字典
         """
-        msg_type = report.get('type')
-        channel_id = report.get('channel_id')
+        msg_type = report.get("type")
+        channel_id = report.get("channel_id")
 
         if msg_type == IPCMessage.STATUS_REPORT:
             # 更新状态
-            status = IPCStatus.from_dict(report['data'])
+            status = IPCStatus.from_dict(report["data"])
             with self._lock:
                 self.channel_status[channel_id] = status
 
         elif msg_type == IPCMessage.ERROR_REPORT:
             # 处理错误报告
-            error_data = report['data']
+            error_data = report["data"]
             logger.error(f"Worker错误: {channel_id}, 错误: {error_data.get('error')}")
 
         elif msg_type == IPCMessage.HEARTBEAT:
@@ -477,63 +485,30 @@ class MultiProcessManager:
             if self.storage_manager:
                 # 将帧列表转换回numpy数组
                 import numpy as np
-                event_data = report['data']
-                frames_list = event_data['frames']
+
+                event_data = report["data"]
+                frames_list = event_data["frames"]
                 frames = [np.array(frame, dtype=np.uint8) for frame in frames_list]
 
                 # 更新事件数据
-                event_data['channel_id'] = channel_id
-                event_data['frames'] = frames
+                event_data["channel_id"] = channel_id
+                event_data["frames"] = frames
 
                 # 交给存储管理器处理
                 self.storage_manager.handle_violation_event(event_data)
 
-        elif msg_type == 'violation_event_file':
+        elif msg_type == "violation_event_file":
             # 处理违规事件(文件路径方式)
             logger.info(f"收到违规事件(文件路径): {channel_id}")
             if self.storage_manager:
-                event_data = report['data']
-                video_path = event_data.get('video_path')
+                event_data = report["data"]
+                video_path = event_data.get("video_path")
 
                 logger.info(f"违规视频路径: {video_path}")
 
-                # 等待文件保存完成(异步保存可能需要几秒钟)
-                import os
-                import time
-                max_wait = 10.0  # 最多等待10秒
-                wait_interval = 0.5
-                waited = 0.0
-                file_ready = False
-
-                while waited < max_wait:
-                    if os.path.exists(video_path):
-                        # 文件存在,但需要确保写入完成
-                        # 检查文件大小是否稳定(连续两次检查大小不变)
-                        try:
-                            size1 = os.path.getsize(video_path)
-                            time.sleep(0.5)
-                            if os.path.exists(video_path):
-                                size2 = os.path.getsize(video_path)
-                                if size1 == size2 and size2 > 0:
-                                    # 文件大小稳定且大于0,说明写入完成
-                                    file_ready = True
-                                    logger.info(f"✅ 文件准备就绪(等待{waited:.1f}秒): {video_path} ({size2/1024/1024:.2f}MB)")
-                                    break
-                        except:
-                            pass
-                    time.sleep(wait_interval)
-                    waited += wait_interval
-
-                if not file_ready or not os.path.exists(video_path):
-                    logger.error(f"❌ 违规视频文件未就绪(等待{waited:.1f}秒后超时): {video_path}")
-                    return
-
-                logger.info(f"✅ 违规视频文件已就绪: {video_path}")
-
-                # 直接传递文件路径,不读取视频帧 (更高效)
-                # 存储管理器会直接上传文件,避免重复编码
-                event_data['channel_id'] = channel_id
-                # video_path 已经存在于 event_data 中
+                # 🔧 简化: 直接交给存储管理器处理
+                # 存储管理器中的 _wait_for_file_ready 方法会等待文件完全写入
+                event_data["channel_id"] = channel_id
 
                 # 交给存储管理器处理
                 self.storage_manager.handle_violation_event(event_data)
@@ -697,29 +672,29 @@ class MultiProcessManager:
     def initialize(self) -> bool:
         """
         初始化引擎（兼容旧API）
-        
+
         多进程架构中，初始化在Worker进程中完成
         这里仅返回配置是否有效
-        
+
         Returns:
             是否初始化成功
         """
         if not self.config.channels:
             logger.error("没有配置任何通道")
             return False
-        
+
         enabled_channels = [ch for ch in self.config.channels if ch.enabled]
         if not enabled_channels:
             logger.error("没有启用的通道")
             return False
-        
+
         logger.info(f"多进程引擎初始化完成，待启动通道数: {len(enabled_channels)}")
         return True
 
     def start(self) -> bool:
         """
         启动监控（兼容旧API）
-        
+
         Returns:
             是否启动成功
         """
@@ -734,12 +709,12 @@ class MultiProcessManager:
     def activate_channel_stream(self, channel_id: str) -> bool:
         """
         激活通道视频流（启用检测框绘制）
-        
+
         多进程架构中通过IPC发送命令给Worker
-        
+
         Args:
             channel_id: 通道ID
-            
+
         Returns:
             是否成功
         """
@@ -748,7 +723,7 @@ class MultiProcessManager:
         if not channel:
             logger.warning(f"通道不存在: {channel_id}")
             return False
-        
+
         channel.stream_active = True
         logger.info(f"通道 {channel_id} 视频流已激活")
         return True
@@ -756,10 +731,10 @@ class MultiProcessManager:
     def deactivate_channel_stream(self, channel_id: str) -> bool:
         """
         停用通道视频流（禁用检测框绘制以节省性能）
-        
+
         Args:
             channel_id: 通道ID
-            
+
         Returns:
             是否成功
         """
@@ -767,7 +742,7 @@ class MultiProcessManager:
         if not channel:
             logger.warning(f"通道不存在: {channel_id}")
             return False
-        
+
         channel.stream_active = False
         logger.info(f"通道 {channel_id} 视频流已停用")
         return True
@@ -775,7 +750,7 @@ class MultiProcessManager:
     def get_active_channels(self) -> list:
         """
         获取所有激活视频流的通道
-        
+
         Returns:
             激活的通道配置列表
         """
@@ -785,7 +760,7 @@ class MultiProcessManager:
     def channels(self) -> Dict[str, ChannelWorker]:
         """
         通道字典属性（兼容旧API）
-        
+
         Returns:
             通道Worker字典
         """

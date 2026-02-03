@@ -758,6 +758,11 @@ class ChannelWorker(multiprocessing.Process):
         logger.info(f"清理资源: {self.channel_id}")
 
         try:
+            # 等待所有视频保存完成（关键修复：确保moov box写入）
+            if self.buffer_manager:
+                logger.info(f"⏳ 等待视频保存完成: {self.channel_id}")
+                self.buffer_manager.wait_for_all_saves_complete(timeout=60.0)
+
             # 停止视频输入
             if self.video_input:
                 self.video_input.stop()

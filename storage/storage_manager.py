@@ -434,6 +434,86 @@ class StorageManager:
                 if current_thread in self._analysis_threads:
                     self._analysis_threads.remove(current_thread)
 
+    def _encode_with_ffmpeg(self, frames: list, output_path: str, fps: float) -> bool:
+        """
+        使用ffmpeg编码视频 - 确保最大兼容性
+
+        Args:
+            frames: 视频帧列表
+            output_path: 输出文件路径
+            fps: 视频帧率
+
+        Returns:
+            是否成功
+        """
+        if not frames:
+            return False
+
+        height, width = frames[0].shape[:2]
+
+        try:
+            import subprocess
+
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-vcodec",
+                "rawvideo",
+                "-s",
+                f"{width}x{height}",
+                "-pix_fmt",
+                "bgr24",
+                "-r",
+                str(fps),
+                "-i",
+                "-",
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "baseline",
+                "-level",
+                "3.0",
+                "-pix_fmt",
+                "yuv420p",
+                "-movflags",
+                "+faststart",
+                "-crf",
+                "23",
+                "-preset",
+                "medium",
+                output_path,
+            ]
+
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            for frame in frames:
+                process.stdin.write(frame.tobytes())
+
+            process.stdin.close()
+            process.wait(timeout=120)
+
+            if process.returncode != 0:
+                stderr = process.stderr.read().decode("utf-8", errors="ignore")
+                logger.error(f"ffmpeg编码失败: {stderr[:500]}")
+                return False
+
+            return True
+
+        except subprocess.TimeoutExpired:
+            process.kill()
+            logger.error("ffmpeg编码超时")
+            return False
+        except Exception as e:
+            logger.error(f"ffmpeg编码异常: {e}")
+            return False
+
     def _save_video_to_temp(
         self, frames: list, fps: float, door_id: str, violation_type: str
     ) -> Optional[str]:
@@ -450,8 +530,6 @@ class StorageManager:
             临时文件路径,失败返回None
         """
         try:
-            import time
-
             # ✅ 使用统一的违规类型管理器获取文件名前缀
             from rules.violation_types import get_violation_type_manager
 
@@ -462,20 +540,95 @@ class StorageManager:
             filename = f"{violation_prefix}_{door_id}_{timestamp_str}.mp4"
             filepath = os.path.join(self.temp_video_dir, filename)
 
-            # 使用imageio保存视频
-            import imageio.v3 as iio
+            # 使用ffmpeg编码视频（确保最大兼容性）
+            if self._encode_with_ffmpeg(frames, filepath, fps):
+                logger.info(f"视频已保存到临时文件(ffmpeg): {filepath}")
+            else:
+                logger.error(f"ffmpeg编码失败，降级到imageio")
+                # 降级到imageio
+                import imageio.v3 as iio
 
-            # BGR转RGB
-            rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames]
+                rgb_frames = [
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame in frames
+                ]
+                iio.imwrite(
+                    filepath,
+                    rgb_frames,
+                    fps=fps,
+                    codec="libx264",
+                    plugin="pyav",
+                    out_pixel_format="yuv420p",
+                )
+                logger.info(f"视频已保存到临时文件(imageio): {filepath}")
 
-            iio.imwrite(filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav")
-
-            logger.info(f"视频已保存到临时文件: {filepath}")
             return filepath
 
         except Exception as e:
             logger.error(f"保存视频到临时文件失败: {e}", exc_info=True)
             return None
+
+    def _wait_for_file_ready(
+        self, video_path: str, max_wait: float = 30.0, stable_checks: int = 3
+    ) -> bool:
+        """
+        等待视频文件完全写入并稳定
+
+        通过检查文件大小是否连续稳定来判断文件是否写入完成（moov box已写入）
+
+        Args:
+            video_path: 视频文件路径
+            max_wait: 最大等待时间（秒）
+            stable_checks: 需要连续稳定的检查次数
+
+        Returns:
+            文件是否已就绪
+        """
+        if not os.path.exists(video_path):
+            logger.error(f"❌ [文件等待] 视频文件不存在: {video_path}")
+            return False
+
+        start_time = time.time()
+        last_size = -1
+        stable_count = 0
+        check_interval = 0.5  # 每次检查间隔0.5秒
+
+        logger.info(f"⏳ [文件等待] 等待视频文件写入完成: {video_path}")
+
+        while time.time() - start_time < max_wait:
+            try:
+                current_size = os.path.getsize(video_path)
+
+                if current_size == 0:
+                    logger.warning(f"⚠️ [文件等待] 文件大小为0，继续等待...")
+                    time.sleep(check_interval)
+                    continue
+
+                if current_size == last_size:
+                    stable_count += 1
+                    if stable_count >= stable_checks:
+                        # 文件大小连续稳定，认为写入完成
+                        logger.info(
+                            f"✅ [文件等待] 文件已就绪: {video_path} ({current_size / 1024 / 1024:.2f}MB, 等待{time.time() - start_time:.1f}秒)"
+                        )
+                        return True
+                else:
+                    # 文件大小变化，重置稳定计数
+                    stable_count = 0
+                    last_size = current_size
+                    logger.debug(
+                        f"📝 [文件等待] 文件大小变化: {current_size / 1024 / 1024:.2f}MB"
+                    )
+
+                time.sleep(check_interval)
+
+            except Exception as e:
+                logger.warning(f"⚠️ [文件等待] 检查文件时出错: {e}")
+                time.sleep(check_interval)
+
+        logger.warning(
+            f"⚠️ [文件等待] 等待超时({max_wait}秒)，文件可能不完整: {video_path}"
+        )
+        return False
 
     def _upload_to_minio(
         self, video_path: str, metadata: Dict[str, Any]
@@ -491,16 +644,19 @@ class StorageManager:
             MinIO对象名,失败返回None
         """
         try:
+            # 🔧 关键修复: 等待文件完全写入（确保moov box已写入）
+            if not self._wait_for_file_ready(
+                video_path, max_wait=30.0, stable_checks=3
+            ):
+                logger.error(f"❌ [MinIO上传] 视频文件未就绪: {video_path}")
+                return None
+
             # 生成对象名
             object_name = (
                 f"{metadata.get('channel_id', 'unknown')}/{Path(video_path).name}"
             )
 
             # 🔍 诊断日志: 检查文件信息
-            if not os.path.exists(video_path):
-                logger.error(f"❌ [MinIO上传] 视频文件不存在: {video_path}")
-                return None
-
             file_size = os.path.getsize(video_path)
             file_size_mb = file_size / (1024 * 1024)
             logger.info(f"📁 [MinIO上传] 准备上传: {video_path}")

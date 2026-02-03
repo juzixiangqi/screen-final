@@ -19,15 +19,21 @@ logger = logging.getLogger(__name__)
 
 # 视频编码配置
 DEFAULT_CRF = 23  # CRF质量级别 (18=高质量大文件, 23=平衡, 28=小文件)
-DEFAULT_PRESET = 'medium'  # 编码速度预设 (ultrafast/fast/medium/slow)
-MAX_VIDEO_BITRATE = '2M'  # 最大码率限制
+DEFAULT_PRESET = "medium"  # 编码速度预设 (ultrafast/fast/medium/slow)
+MAX_VIDEO_BITRATE = "2M"  # 最大码率限制
 
 
 class MinIOStorageManager:
     """MinIO对象存储管理器"""
 
-    def __init__(self, endpoint: str, access_key: str, secret_key: str,
-                 bucket_name: str, secure: bool = False):
+    def __init__(
+        self,
+        endpoint: str,
+        access_key: str,
+        secret_key: str,
+        bucket_name: str,
+        secure: bool = False,
+    ):
         """
         初始化MinIO存储管理器
 
@@ -61,7 +67,7 @@ class MinIOStorageManager:
                 self.endpoint,
                 access_key=self.access_key,
                 secret_key=self.secret_key,
-                secure=self.secure
+                secure=self.secure,
             )
 
             # 检查并创建存储桶
@@ -82,9 +88,14 @@ class MinIOStorageManager:
             logger.error(f"连接MinIO服务器失败: {e}")
             return False
 
-    def _encode_video_with_ffmpeg_pipe(self, frames: list, fps: float,
-                                         output_path: str, crf: int = DEFAULT_CRF,
-                                         preset: str = DEFAULT_PRESET) -> bool:
+    def _encode_video_with_ffmpeg_pipe(
+        self,
+        frames: list,
+        fps: float,
+        output_path: str,
+        crf: int = DEFAULT_CRF,
+        preset: str = DEFAULT_PRESET,
+    ) -> bool:
         """
         使用ffmpeg管道模式编码视频 - 避免中间文件，最高效
 
@@ -107,28 +118,46 @@ class MinIOStorageManager:
             # 使用ffmpeg管道模式，直接将原始帧输入
             # 这样避免了先写入未压缩文件再重新编码的开销
             cmd = [
-                'ffmpeg', '-y',
-                '-f', 'rawvideo',
-                '-vcodec', 'rawvideo',
-                '-s', f'{width}x{height}',
-                '-pix_fmt', 'bgr24',  # OpenCV默认BGR格式
-                '-r', str(fps),
-                '-i', '-',  # 从标准输入读取
-                '-c:v', 'libx264',
-                '-crf', str(crf),
-                '-preset', preset,
-                '-pix_fmt', 'yuv420p',  # 确保浏览器兼容
-                '-movflags', '+faststart',  # 优化流媒体播放
-                '-maxrate', MAX_VIDEO_BITRATE,
-                '-bufsize', '4M',
-                output_path
+                "ffmpeg",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-vcodec",
+                "rawvideo",
+                "-s",
+                f"{width}x{height}",
+                "-pix_fmt",
+                "bgr24",  # OpenCV默认BGR格式
+                "-r",
+                str(fps),
+                "-i",
+                "-",  # 从标准输入读取
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "baseline",  # 使用Baseline Profile确保最大兼容性
+                "-level",
+                "3.0",  # 兼容性级别
+                "-crf",
+                str(crf),
+                "-preset",
+                preset,
+                "-pix_fmt",
+                "yuv420p",  # 确保浏览器兼容
+                "-movflags",
+                "+faststart",  # 优化流媒体播放
+                "-maxrate",
+                MAX_VIDEO_BITRATE,
+                "-bufsize",
+                "4M",
+                output_path,
             ]
 
             process = subprocess.Popen(
                 cmd,
                 stdin=subprocess.PIPE,
                 stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE
+                stderr=subprocess.PIPE,
             )
 
             # 写入所有帧到管道
@@ -139,15 +168,17 @@ class MinIOStorageManager:
             process.wait(timeout=120)  # 2分钟超时
 
             if process.returncode != 0:
-                stderr = process.stderr.read().decode('utf-8', errors='ignore')
+                stderr = process.stderr.read().decode("utf-8", errors="ignore")
                 logger.error(f"ffmpeg编码失败: {stderr[:500]}")
                 return False
 
             # 检查文件大小
             if os.path.exists(output_path):
                 file_size = os.path.getsize(output_path) / (1024 * 1024)
-                logger.info(f"ffmpeg管道编码完成: {len(frames)}帧, "
-                           f"CRF={crf}, 文件大小={file_size:.2f}MB")
+                logger.info(
+                    f"ffmpeg管道编码完成: {len(frames)}帧, "
+                    f"CRF={crf}, 文件大小={file_size:.2f}MB"
+                )
                 return True
 
             return False
@@ -160,8 +191,9 @@ class MinIOStorageManager:
             logger.error(f"ffmpeg管道编码异常: {e}")
             return False
 
-    def _encode_video_with_imageio(self, frames: list, fps: float,
-                                    output_path: str, crf: int = DEFAULT_CRF) -> bool:
+    def _encode_video_with_imageio(
+        self, frames: list, fps: float, output_path: str, crf: int = DEFAULT_CRF
+    ) -> bool:
         """
         使用imageio+pyav编码视频 - 作为ffmpeg的备选方案
 
@@ -185,20 +217,21 @@ class MinIOStorageManager:
                 output_path,
                 rgb_frames,
                 fps=fps,
-                codec='libx264',
-                plugin='pyav',
-                output_params=[
-                    '-crf', str(crf),
-                    '-preset', DEFAULT_PRESET,
-                    '-pix_fmt', 'yuv420p',
-                    '-movflags', '+faststart'
-                ]
+                codec="libx264",
+                plugin="pyav",
+                out_pixel_format="yuv420p",
+                filter_sequence=[
+                    ("fps", f"fps={fps}"),
+                    ("format", "pix_fmts=yuv420p"),
+                ],
             )
 
             if os.path.exists(output_path):
                 file_size = os.path.getsize(output_path) / (1024 * 1024)
-                logger.info(f"imageio编码完成: {len(frames)}帧, CRF={crf}, "
-                           f"文件大小={file_size:.2f}MB")
+                logger.info(
+                    f"imageio编码完成: {len(frames)}帧, CRF={crf}, "
+                    f"文件大小={file_size:.2f}MB"
+                )
                 return True
 
             return False
@@ -210,8 +243,9 @@ class MinIOStorageManager:
             logger.error(f"imageio编码失败: {e}")
             return False
 
-    def _encode_video_with_opencv(self, frames: list, fps: float,
-                                   output_path: str) -> bool:
+    def _encode_video_with_opencv(
+        self, frames: list, fps: float, output_path: str
+    ) -> bool:
         """
         使用OpenCV编码视频 - 最后的回退方案
 
@@ -229,7 +263,7 @@ class MinIOStorageManager:
         height, width = frames[0].shape[:2]
 
         # 尝试多种编码器
-        fourcc_options = ['avc1', 'H264', 'mp4v', 'X264']
+        fourcc_options = ["avc1", "H264", "mp4v", "X264"]
 
         writer = None
         for fourcc_code in fourcc_options:
@@ -270,16 +304,15 @@ class MinIOStorageManager:
         """检查ffmpeg是否可用"""
         try:
             result = subprocess.run(
-                ['ffmpeg', '-version'],
-                capture_output=True,
-                timeout=5
+                ["ffmpeg", "-version"], capture_output=True, timeout=5
             )
             return result.returncode == 0
         except (FileNotFoundError, subprocess.TimeoutExpired):
             return False
 
-    def upload_violation_video(self, frames: list, fps: float,
-                               metadata: dict, crf: int = DEFAULT_CRF) -> Optional[str]:
+    def upload_violation_video(
+        self, frames: list, fps: float, metadata: dict, crf: int = DEFAULT_CRF
+    ) -> Optional[str]:
         """
         上传违规视频到MinIO - 支持高效压缩
 
@@ -305,14 +338,16 @@ class MinIOStorageManager:
             object_name = f"{uuid.uuid4()}.mp4"
 
             # 创建临时文件
-            with tempfile.NamedTemporaryFile(suffix='.mp4', delete=False) as tmp_file:
+            with tempfile.NamedTemporaryFile(suffix=".mp4", delete=False) as tmp_file:
                 temp_path = tmp_file.name
 
             encode_success = False
             height, width = frames[0].shape[:2]
 
-            logger.info(f"开始编码视频: {len(frames)}帧, {width}x{height}, "
-                       f"fps={fps:.2f}, CRF={crf}")
+            logger.info(
+                f"开始编码视频: {len(frames)}帧, {width}x{height}, "
+                f"fps={fps:.2f}, CRF={crf}"
+            )
 
             # 策略: 优先使用ffmpeg管道模式 (CRF生效，无中间文件)
             if self._check_ffmpeg_available():
@@ -331,9 +366,7 @@ class MinIOStorageManager:
             # 最后回退: OpenCV (无CRF控制，文件可能较大)
             if not encode_success:
                 logger.warning("回退到OpenCV编码 (无CRF控制)")
-                encode_success = self._encode_video_with_opencv(
-                    frames, fps, temp_path
-                )
+                encode_success = self._encode_video_with_opencv(frames, fps, temp_path)
 
             if not encode_success:
                 logger.error("所有编码方式都失败")
@@ -344,7 +377,7 @@ class MinIOStorageManager:
             self._client.fput_object(
                 bucket_name=self.bucket_name,
                 object_name=object_name,
-                file_path=temp_path
+                file_path=temp_path,
             )
 
             # 删除临时文件
@@ -389,7 +422,7 @@ class MinIOStorageManager:
             url = self._client.presigned_get_object(
                 bucket_name=self.bucket_name,
                 object_name=object_name,
-                expires=expires_timedelta
+                expires=expires_timedelta,
             )
             return url
         except Exception as e:
@@ -424,13 +457,13 @@ class MinIOStorageManager:
     def health_check(self) -> bool:
         """
         执行健康检查，验证连接是否正常
-        
+
         Returns:
             连接是否健康
         """
         if not self._connected or not self._client:
             return False
-        
+
         try:
             # 检查存储桶是否存在作为健康检查
             self._client.bucket_exists(self.bucket_name)
@@ -443,12 +476,12 @@ class MinIOStorageManager:
     def ensure_connected(self) -> bool:
         """
         确保连接可用，如果断开则尝试重连
-        
+
         Returns:
             连接是否可用
         """
         if self.health_check():
             return True
-        
+
         logger.info("尝试重新连接MinIO...")
         return self.connect()

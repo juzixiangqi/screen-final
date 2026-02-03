@@ -6,6 +6,7 @@
 
 import logging
 import os
+import time
 import cv2
 import numpy as np
 from collections import deque
@@ -231,7 +232,98 @@ class VideoSaver:
         # 确保输出目录存在
         os.makedirs(output_path, exist_ok=True)
 
+        # 跟踪活跃的保存线程（用于优雅关闭）
+        self._active_save_threads: list[threading.Thread] = []
+        self._save_threads_lock = threading.Lock()
+        self._stop_flag = threading.Event()
+
         logger.info(f"初始化视频保存器: {output_path}, AI分析: {enable_ai_analysis}")
+
+    def _encode_with_ffmpeg(
+        self,
+        frames: list,
+        output_path: str,
+        fps: float = 30.0,
+    ) -> bool:
+        """
+        使用ffmpeg编码视频 - 确保最大兼容性
+
+        Args:
+            frames: 帧列表，每个元素为(frame, timestamp)
+            output_path: 输出文件路径
+            fps: 视频帧率
+
+        Returns:
+            是否成功
+        """
+        if not frames:
+            return False
+
+        height, width = frames[0][0].shape[:2]
+
+        try:
+            import subprocess
+
+            cmd = [
+                "ffmpeg",
+                "-y",
+                "-f",
+                "rawvideo",
+                "-vcodec",
+                "rawvideo",
+                "-s",
+                f"{width}x{height}",
+                "-pix_fmt",
+                "bgr24",  # OpenCV默认BGR格式
+                "-r",
+                str(fps),
+                "-i",
+                "-",  # 从标准输入读取
+                "-c:v",
+                "libx264",
+                "-profile:v",
+                "baseline",  # 使用Baseline Profile确保最大兼容性
+                "-level",
+                "3.0",
+                "-pix_fmt",
+                "yuv420p",  # 确保浏览器兼容
+                "-movflags",
+                "+faststart",  # 优化流媒体播放
+                "-crf",
+                "23",
+                "-preset",
+                "medium",
+                output_path,
+            ]
+
+            process = subprocess.Popen(
+                cmd,
+                stdin=subprocess.PIPE,
+                stdout=subprocess.PIPE,
+                stderr=subprocess.PIPE,
+            )
+
+            # 写入所有帧到管道
+            for frame, _ in frames:
+                process.stdin.write(frame.tobytes())
+
+            process.stdin.close()
+            process.wait(timeout=120)
+
+            if process.returncode != 0:
+                stderr = process.stderr.read().decode("utf-8", errors="ignore")
+                logger.error(f"ffmpeg编码失败: {stderr[:500]}")
+                return False
+
+            return True
+
+        except subprocess.TimeoutExpired:
+            process.kill()
+            logger.error("ffmpeg编码超时")
+            return False
+        except Exception as e:
+            logger.error(f"ffmpeg编码异常: {e}")
+            return False
 
     def save_violation_video(
         self,
@@ -257,8 +349,6 @@ class VideoSaver:
             return None
 
         try:
-            import imageio.v3 as iio
-
             # ✅ 使用统一的违规类型管理器获取文件名前缀
             from rules.violation_types import get_violation_type_manager
 
@@ -273,13 +363,26 @@ class VideoSaver:
                 filename = f"{violation_prefix}_{timestamp_str}.mp4"
             filepath = os.path.join(self.output_path, filename)
 
-            # 使用 imageio + ffmpeg 保存 H.264 编码视频
-            # OpenCV 的帧是 BGR 格式，需要转换为 RGB
-            rgb_frames = [cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames]
+            # 使用ffmpeg编码视频
+            if self._encode_with_ffmpeg(frames, filepath, fps):
+                logger.info(f"违规视频已保存(H.264): {filepath}")
+            else:
+                logger.error(f"ffmpeg编码失败，尝试使用imageio")
+                # 降级到imageio
+                import imageio.v3 as iio
 
-            iio.imwrite(filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav")
-
-            logger.info(f"违规视频已保存(H.264): {filepath}")
+                rgb_frames = [
+                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames
+                ]
+                iio.imwrite(
+                    filepath,
+                    rgb_frames,
+                    fps=fps,
+                    codec="libx264",
+                    plugin="pyav",
+                    out_pixel_format="yuv420p",
+                )
+                logger.info(f"违规视频已保存(imageio): {filepath}")
 
             # 触发AI分析
             if self.enable_ai_analysis:
@@ -345,45 +448,62 @@ class VideoSaver:
 
         def save_thread():
             try:
-                import imageio.v3 as iio
-                import time
+                # 检查是否已收到停止信号
+                if self._stop_flag.is_set():
+                    logger.warning(f"⚠️ [视频保存] 收到停止信号，取消保存: {filepath}")
+                    return
 
-                # 使用 imageio + ffmpeg 保存 H.264 编码视频
-                # OpenCV 的帧是 BGR 格式，需要转换为 RGB
-                rgb_frames = [
-                    cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames
-                ]
+                import time
 
                 logger.info(f"🎥 [视频保存] 开始编码: {filepath}")
                 logger.info(
-                    f"⚙️ [视频保存] 编码参数: fps={fps}, codec=libx264, frames={len(rgb_frames)}"
+                    f"⚙️ [视频保存] 编码参数: fps={fps}, codec=libx264, frames={len(frames)}"
                 )
 
                 save_start = time.time()
-                iio.imwrite(
-                    filepath, rgb_frames, fps=fps, codec="libx264", plugin="pyav"
-                )
-                save_time = time.time() - save_start
 
-                # 检查保存后的文件大小
-                if os.path.exists(filepath):
+                # 使用ffmpeg编码视频（确保最大兼容性）
+                if self._encode_with_ffmpeg(frames, filepath, fps):
+                    save_time = time.time() - save_start
                     file_size = os.path.getsize(filepath) / (1024 * 1024)
                     logger.info(f"✅ [视频保存] 视频保存成功: {filepath}")
                     logger.info(f"⏱️ [视频保存] 编码耗时: {save_time:.2f}秒")
                     logger.info(f"📦 [视频保存] 文件大小: {file_size:.2f}MB")
                 else:
-                    logger.error(f"❌ [视频保存] 文件未生成: {filepath}")
-                    return
+                    logger.error(f"❌ [视频保存] ffmpeg编码失败，尝试使用imageio")
+                    # 降级到imageio
+                    import imageio.v3 as iio
 
-                # 触发AI分析
-                if self.enable_ai_analysis:
+                    rgb_frames = [
+                        cv2.cvtColor(frame, cv2.COLOR_BGR2RGB) for frame, _ in frames
+                    ]
+                    iio.imwrite(
+                        filepath,
+                        rgb_frames,
+                        fps=fps,
+                        codec="libx264",
+                        plugin="pyav",
+                        out_pixel_format="yuv420p",
+                    )
+                    logger.info(f"✅ [视频保存] 视频保存成功(imageio): {filepath}")
+
+                # 触发AI分析（如果未收到停止信号）
+                if self.enable_ai_analysis and not self._stop_flag.is_set():
                     self._submit_for_analysis(filepath, violation_type)
 
             except Exception as e:
                 logger.error(f"❌ [视频保存] 异步保存失败: {e}", exc_info=True)
+            finally:
+                # 从活跃线程列表中移除
+                with self._save_threads_lock:
+                    current_thread = threading.current_thread()
+                    if current_thread in self._active_save_threads:
+                        self._active_save_threads.remove(current_thread)
 
         # 改为非daemon线程,确保保存完成
         thread = threading.Thread(target=save_thread, daemon=False)
+        with self._save_threads_lock:
+            self._active_save_threads.append(thread)
         thread.start()
 
         return filepath  # ✅ 返回完整文件路径
@@ -403,6 +523,67 @@ class VideoSaver:
             logger.debug(f"视频已提交AI分析: {os.path.basename(video_path)}")
         except Exception as e:
             logger.warning(f"AI分析服务不可用: {e}")
+
+    def wait_for_all_saves_complete(self, timeout: float = 60.0) -> bool:
+        """
+        等待所有活跃的保存线程完成
+
+        在系统关闭时调用，确保所有视频文件都完整写入（包括moov box）
+
+        Args:
+            timeout: 最大等待时间（秒）
+
+        Returns:
+            是否所有线程都已完成
+        """
+        logger.info(f"⏳ 等待视频保存线程完成，超时时间: {timeout}秒...")
+
+        # 设置停止标志，阻止新的保存任务
+        self._stop_flag.set()
+
+        start_time = time.time()
+        all_completed = True
+
+        with self._save_threads_lock:
+            active_threads = self._active_save_threads.copy()
+
+        if not active_threads:
+            logger.info("✅ 没有活跃的保存线程")
+            return True
+
+        logger.info(f"发现 {len(active_threads)} 个活跃保存线程")
+
+        for i, thread in enumerate(active_threads, 1):
+            if thread.is_alive():
+                remaining_timeout = timeout - (time.time() - start_time)
+                if remaining_timeout <= 0:
+                    logger.warning(
+                        f"⚠️ 等待超时，线程 {i}/{len(active_threads)} 仍在运行"
+                    )
+                    all_completed = False
+                    continue
+
+                logger.info(f"等待保存线程 {i}/{len(active_threads)} 完成...")
+                thread.join(timeout=remaining_timeout)
+
+                if thread.is_alive():
+                    logger.warning(
+                        f"⚠️ 保存线程 {i}/{len(active_threads)} 未能在超时前完成"
+                    )
+                    all_completed = False
+                else:
+                    logger.info(f"✅ 保存线程 {i}/{len(active_threads)} 已完成")
+
+        # 清空线程列表
+        with self._save_threads_lock:
+            self._active_save_threads.clear()
+
+        if all_completed:
+            logger.info("✅ 所有视频保存线程已完成")
+        else:
+            logger.warning("⚠️ 部分视频保存线程未能完成，文件可能不完整")
+
+        return all_completed
 
 
 class BufferManager:
@@ -570,3 +751,17 @@ class BufferManager:
             "max_frames": self.video_buffer.max_frames,
             "max_size_mb": self.video_buffer.max_buffer_size_mb,
         }
+
+    def wait_for_all_saves_complete(self, timeout: float = 60.0) -> bool:
+        """
+        等待所有视频保存完成
+
+        在系统关闭时调用，确保所有视频文件都完整写入（包括moov box）
+
+        Args:
+            timeout: 最大等待时间（秒）
+
+        Returns:
+            是否所有保存都已完成
+        """
+        return self.video_saver.wait_for_all_saves_complete(timeout)
