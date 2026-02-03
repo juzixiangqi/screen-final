@@ -9,12 +9,19 @@ import tempfile
 import threading
 import time
 import asyncio
+import platform
 from typing import Optional, Dict, Any
 from pathlib import Path
 from datetime import datetime
 import cv2
 import numpy as np
 from uuid_extensions import uuid7
+
+# 平台特定的导入
+if platform.system() == "Windows":
+    import msvcrt
+else:
+    import fcntl
 
 logger = logging.getLogger(__name__)
 
@@ -292,7 +299,7 @@ class StorageManager:
                             video_url,
                             object_name if "object_name" in locals() else None,
                         ),
-                        daemon=False,  # 改为非daemon线程,确保可以完成
+                        daemon=True,  # 使用daemon线程，不阻塞主程序退出
                     )
                     with self._lock:
                         self._analysis_threads.append(analysis_thread)
@@ -486,12 +493,23 @@ class StorageManager:
                 output_path,
             ]
 
-            process = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+            # Windows 上需要重定向 stdout/stderr 到 DEVNULL 避免管道缓冲区满导致死锁
+            import platform
+
+            if platform.system() == "Windows":
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
 
             for frame in frames:
                 process.stdin.write(frame.tobytes())
@@ -500,8 +518,7 @@ class StorageManager:
             process.wait(timeout=120)
 
             if process.returncode != 0:
-                stderr = process.stderr.read().decode("utf-8", errors="ignore")
-                logger.error(f"ffmpeg编码失败: {stderr[:500]}")
+                logger.error(f"ffmpeg编码失败，返回码: {process.returncode}")
                 return False
 
             return True
@@ -567,18 +584,99 @@ class StorageManager:
             logger.error(f"保存视频到临时文件失败: {e}", exc_info=True)
             return None
 
+    def _is_file_accessible(self, video_path: str) -> bool:
+        """
+        检查文件是否可以独占访问（确保没有其他进程在写入）
+
+        Args:
+            video_path: 视频文件路径
+
+        Returns:
+            是否可以独占访问
+        """
+        try:
+            # 尝试以独占模式打开文件（不共享读写）
+            # 如果其他进程正在写入，这会失败
+            with open(video_path, "rb") as f:
+                if platform.system() == "Windows":
+                    # Windows下尝试锁定文件
+                    try:
+                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
+                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
+                        return True
+                    except OSError:
+                        return False
+                else:
+                    # Unix系统使用fcntl
+                    try:
+                        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
+                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
+                        return True
+                    except (IOError, OSError):
+                        return False
+        except Exception as e:
+            logger.debug(f"🔒 [文件访问检查] 无法访问文件: {e}")
+            return False
+
+    def _verify_mp4_integrity(self, video_path: str) -> bool:
+        """
+        验证MP4文件完整性（检查moov box是否存在且有效）
+
+        Args:
+            video_path: 视频文件路径
+
+        Returns:
+            文件是否完整
+        """
+        try:
+            # 检查文件头（ftyp box）
+            with open(video_path, "rb") as f:
+                header = f.read(8)
+                if len(header) < 8:
+                    return False
+
+                # MP4文件应该以ftyp开头
+                if not (header[4:8] == b"ftyp" or header[4:8] == b"moov"):
+                    logger.debug(f"🔍 [MP4验证] 文件头无效: {header[4:8]}")
+                    return False
+
+                # 搜索moov box（包含视频索引信息）
+                # moov box必须在文件末尾或开头（faststart模式）
+                f.seek(0, 2)  # 跳到文件末尾
+                file_size = f.tell()
+
+                if file_size < 100:  # 文件太小，不可能有效
+                    return False
+
+                # 检查文件末尾是否有moov box
+                # 从后向前搜索
+                search_size = min(1024 * 1024, file_size)  # 最多搜索1MB
+                f.seek(max(0, file_size - search_size))
+                tail_data = f.read()
+
+                if b"moov" in tail_data:
+                    return True
+
+                # 如果没有找到moov，可能还在写入中
+                logger.debug(f"🔍 [MP4验证] 未找到moov box，文件可能不完整")
+                return False
+
+        except Exception as e:
+            logger.debug(f"🔍 [MP4验证] 验证失败: {e}")
+            return False
+
     def _wait_for_file_ready(
-        self, video_path: str, max_wait: float = 30.0, stable_checks: int = 3
+        self, video_path: str, max_wait: float = 60.0, stable_checks: int = 5
     ) -> bool:
         """
         等待视频文件完全写入并稳定
 
-        通过检查文件大小是否连续稳定来判断文件是否写入完成（moov box已写入）
+        通过检查文件大小是否连续稳定、文件是否可独占访问、MP4完整性来判断文件是否写入完成
 
         Args:
             video_path: 视频文件路径
-            max_wait: 最大等待时间（秒）
-            stable_checks: 需要连续稳定的检查次数
+            max_wait: 最大等待时间（秒），默认60秒
+            stable_checks: 需要连续稳定的检查次数，默认5次
 
         Returns:
             文件是否已就绪
@@ -593,6 +691,9 @@ class StorageManager:
         check_interval = 0.5  # 每次检查间隔0.5秒
 
         logger.info(f"⏳ [文件等待] 等待视频文件写入完成: {video_path}")
+        logger.info(
+            f"📋 [文件等待] 检查策略: 大小稳定{stable_checks}次 + 文件可访问 + MP4完整性"
+        )
 
         while time.time() - start_time < max_wait:
             try:
@@ -606,7 +707,24 @@ class StorageManager:
                 if current_size == last_size:
                     stable_count += 1
                     if stable_count >= stable_checks:
-                        # 文件大小连续稳定，认为写入完成
+                        # 文件大小连续稳定，进行额外检查
+                        logger.info(
+                            f"📊 [文件等待] 文件大小已稳定: {current_size / 1024 / 1024:.2f}MB"
+                        )
+
+                        # 检查1: 文件是否可以独占访问
+                        if not self._is_file_accessible(video_path):
+                            logger.debug(f"🔒 [文件等待] 文件被占用，继续等待...")
+                            time.sleep(check_interval)
+                            continue
+
+                        # 检查2: MP4文件完整性（moov box）
+                        if not self._verify_mp4_integrity(video_path):
+                            logger.debug(f"🔍 [文件等待] MP4文件不完整，继续等待...")
+                            time.sleep(check_interval)
+                            continue
+
+                        # 所有检查通过
                         logger.info(
                             f"✅ [文件等待] 文件已就绪: {video_path} ({current_size / 1024 / 1024:.2f}MB, 等待{time.time() - start_time:.1f}秒)"
                         )
@@ -615,9 +733,10 @@ class StorageManager:
                     # 文件大小变化，重置稳定计数
                     stable_count = 0
                     last_size = current_size
-                    logger.debug(
-                        f"📝 [文件等待] 文件大小变化: {current_size / 1024 / 1024:.2f}MB"
-                    )
+                    if current_size != last_size:
+                        logger.debug(
+                            f"📝 [文件等待] 文件大小变化: {current_size / 1024 / 1024:.2f}MB"
+                        )
 
                 time.sleep(check_interval)
 
@@ -625,9 +744,21 @@ class StorageManager:
                 logger.warning(f"⚠️ [文件等待] 检查文件时出错: {e}")
                 time.sleep(check_interval)
 
+        # 超时前的最后一次检查
         logger.warning(
-            f"⚠️ [文件等待] 等待超时({max_wait}秒)，文件可能不完整: {video_path}"
+            f"⚠️ [文件等待] 等待超时({max_wait}秒)，进行最终检查: {video_path}"
         )
+
+        if self._is_file_accessible(video_path) and self._verify_mp4_integrity(
+            video_path
+        ):
+            current_size = os.path.getsize(video_path)
+            logger.info(
+                f"✅ [文件等待] 最终检查通过: {video_path} ({current_size / 1024 / 1024:.2f}MB)"
+            )
+            return True
+
+        logger.error(f"❌ [文件等待] 文件未就绪: {video_path} (文件可能被占用或不完整)")
         return False
 
     def _upload_to_minio(
@@ -686,46 +817,42 @@ class StorageManager:
             logger.error(f"❌ [MinIO上传] 上传失败: {e}", exc_info=True)
             return None
 
-    def stop(self):
-        """停止存储管理器"""
+    def stop(self, timeout: float = 5.0):
+        """
+        停止存储管理器
+
+        Args:
+            timeout: 等待AI分析线程的最大总时间（秒），默认5秒
+        """
         logger.info("停止存储管理器...")
 
         # 设置停止标志,阻止新的AI分析任务
         self._stop_flag.set()
 
-        # 等待所有活跃的AI分析线程完成(最多等待120秒)
-        active_threads = []
+        # AI分析线程是daemon线程，不需要等待，主程序退出时会自动终止
+        # 只需要记录当前活跃的线程数量用于日志
         with self._lock:
-            active_threads = self._analysis_threads.copy()
-
-        if active_threads:
-            logger.info(f"⏳ 等待 {len(active_threads)} 个AI分析线程完成...")
-
-            for i, thread in enumerate(active_threads, 1):
-                if thread.is_alive():
-                    logger.info(f"等待AI分析线程 {i}/{len(active_threads)} 完成...")
-                    thread.join(timeout=30.0)  # 每个线程最多等待30秒
-                    if thread.is_alive():
-                        logger.warning(
-                            f"⚠️ AI分析线程 {i}/{len(active_threads)} 未能在超时前完成"
-                        )
-                    else:
-                        logger.info(f"✅ AI分析线程 {i}/{len(active_threads)} 已完成")
-
-        # 清空线程列表
-        with self._lock:
+            active_count = sum(1 for t in self._analysis_threads if t.is_alive())
+            if active_count > 0:
+                logger.info(
+                    f"📊 当前有 {active_count} 个AI分析线程运行中（daemon线程，将在程序退出时自动终止）"
+                )
+            # 清空线程列表
             self._analysis_threads.clear()
 
         # 关闭RabbitMQ连接
         if self.rabbitmq_publisher:
-            self.rabbitmq_publisher.close()
+            try:
+                self.rabbitmq_publisher.close()
+            except Exception as e:
+                logger.warning(f"关闭RabbitMQ连接失败: {e}")
 
-        # 清理临时文件
+        # 清理临时文件（不阻塞）
         try:
             import shutil
 
             if os.path.exists(self.temp_video_dir):
-                shutil.rmtree(self.temp_video_dir)
+                shutil.rmtree(self.temp_video_dir, ignore_errors=True)
                 logger.info(f"已清理临时文件目录: {self.temp_video_dir}")
         except Exception as e:
             logger.warning(f"清理临时文件目录失败: {e}")

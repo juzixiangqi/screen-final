@@ -296,12 +296,23 @@ class VideoSaver:
                 output_path,
             ]
 
-            process = subprocess.Popen(
-                cmd,
-                stdin=subprocess.PIPE,
-                stdout=subprocess.PIPE,
-                stderr=subprocess.PIPE,
-            )
+            # Windows 上需要重定向 stdout/stderr 到 DEVNULL 避免管道缓冲区满导致死锁
+            import platform
+
+            if platform.system() == "Windows":
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.DEVNULL,
+                    stderr=subprocess.DEVNULL,
+                )
+            else:
+                process = subprocess.Popen(
+                    cmd,
+                    stdin=subprocess.PIPE,
+                    stdout=subprocess.PIPE,
+                    stderr=subprocess.PIPE,
+                )
 
             # 写入所有帧到管道
             for frame, _ in frames:
@@ -311,8 +322,7 @@ class VideoSaver:
             process.wait(timeout=120)
 
             if process.returncode != 0:
-                stderr = process.stderr.read().decode("utf-8", errors="ignore")
-                logger.error(f"ffmpeg编码失败: {stderr[:500]}")
+                logger.error(f"ffmpeg编码失败，返回码: {process.returncode}")
                 return False
 
             return True

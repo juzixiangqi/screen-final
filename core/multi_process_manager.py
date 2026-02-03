@@ -549,9 +549,9 @@ class MultiProcessManager:
         if self.status_thread:
             self.status_thread.join(timeout=2)
 
-        # 停止存储管理器
+        # 停止存储管理器（使用5秒超时，避免卡住）
         if self.storage_manager:
-            self.storage_manager.stop()
+            self.storage_manager.stop(timeout=5.0)
 
         # 清空字典
         self.workers.clear()
