@@ -510,7 +510,8 @@ class ChannelWorker(multiprocessing.Process):
                             try:
                                 import os
 
-                                # 等待异步保存完成(最多等待5秒)
+                                # 等待视频文件完全写入（包括moov box）
+                                # 首先等待文件出现
                                 max_wait = 5.0
                                 wait_interval = 0.1
                                 waited = 0.0
@@ -522,32 +523,74 @@ class ChannelWorker(multiprocessing.Process):
                                     t.sleep(wait_interval)
                                     waited += wait_interval
 
-                                if os.path.exists(completed_task.output_path):
-                                    # 通过IPC发送违规事件(只包含元数据,不包含帧)
-                                    event_data = {
-                                        "type": "violation_event_file",
-                                        "channel_id": self.channel_id,
-                                        "timestamp": time.time(),
-                                        "data": {
-                                            "violation_type": completed_task.get_primary_violation_type(),
-                                            "video_path": completed_task.output_path,  # 新增: 视频文件路径
-                                            "fps": self.video_input.get_fps() or 30.0,
-                                            "event_timestamp": completed_task.start_timestamp,
-                                            "violation_count": len(
-                                                completed_task.violation_types
-                                            ),
-                                        },
-                                    }
-
-                                    # 从violation对象中获取door_id（如果存在）
-                                    # 注意：这里需要从原始violation对象获取，而不是用channel_id
-                                    # 由于completed_task不包含door_id信息，我们暂时不传
-                                    # 未来如果需要，可以在ViolationRecordingTask中存储door_id
-
-                                    self.ipc.status_queue.put(event_data, block=False)
-                                    logger.info(
-                                        f"✅ 违规事件已通知主进程(文件路径方式): {completed_task.output_path}"
+                                if not os.path.exists(completed_task.output_path):
+                                    logger.error(
+                                        f"❌ 违规视频文件不存在(等待{waited:.1f}秒后超时): {completed_task.output_path}"
                                     )
+                                    continue
+
+                                # 等待视频编码完成（检查文件大小稳定）
+                                logger.info(
+                                    f"⏳ [视频保存] 等待视频编码完成: {completed_task.output_path}"
+                                )
+                                last_size = -1
+                                stable_count = 0
+                                max_encode_wait = 30.0  # 最多等待30秒编码
+                                encode_waited = 0.0
+
+                                while encode_waited < max_encode_wait:
+                                    try:
+                                        current_size = os.path.getsize(
+                                            completed_task.output_path
+                                        )
+                                        if (
+                                            current_size == last_size
+                                            and current_size > 0
+                                        ):
+                                            stable_count += 1
+                                            if (
+                                                stable_count >= 5
+                                            ):  # 连续5次大小不变认为完成
+                                                logger.info(
+                                                    f"✅ [视频保存] 视频编码完成: {completed_task.output_path} ({current_size / 1024 / 1024:.2f}MB)"
+                                                )
+                                                break
+                                        else:
+                                            stable_count = 0
+                                            last_size = current_size
+                                    except Exception:
+                                        pass
+
+                                    import time as t
+
+                                    t.sleep(0.2)
+                                    encode_waited += 0.2
+
+                                if encode_waited >= max_encode_wait:
+                                    logger.warning(
+                                        f"⚠️ [视频保存] 等待视频编码超时，但仍尝试上传: {completed_task.output_path}"
+                                    )
+
+                                # 视频已就绪，发送IPC消息
+                                event_data = {
+                                    "type": "violation_event_file",
+                                    "channel_id": self.channel_id,
+                                    "timestamp": time.time(),
+                                    "data": {
+                                        "violation_type": completed_task.get_primary_violation_type(),
+                                        "video_path": completed_task.output_path,
+                                        "fps": self.video_input.get_fps() or 30.0,
+                                        "event_timestamp": completed_task.start_timestamp,
+                                        "violation_count": len(
+                                            completed_task.violation_types
+                                        ),
+                                    },
+                                }
+
+                                self.ipc.status_queue.put(event_data, block=False)
+                                logger.info(
+                                    f"✅ 违规事件已通知主进程(文件路径方式): {completed_task.output_path}"
+                                )
                                 else:
                                     logger.error(
                                         f"❌ 违规视频文件不存在(等待{waited:.1f}秒后超时): {completed_task.output_path}"

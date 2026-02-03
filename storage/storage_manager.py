@@ -586,34 +586,28 @@ class StorageManager:
 
     def _is_file_accessible(self, video_path: str) -> bool:
         """
-        检查文件是否可以独占访问（确保没有其他进程在写入）
+        检查文件是否可以访问（确保文件没有被其他进程独占锁定）
 
         Args:
             video_path: 视频文件路径
 
         Returns:
-            是否可以独占访问
+            是否可以访问
         """
         try:
-            # 尝试以独占模式打开文件（不共享读写）
-            # 如果其他进程正在写入，这会失败
+            # 尝试以只读模式打开文件
+            # 如果文件被其他进程以独占模式打开，这会失败
             with open(video_path, "rb") as f:
-                if platform.system() == "Windows":
-                    # Windows下尝试锁定文件
-                    try:
-                        msvcrt.locking(f.fileno(), msvcrt.LK_NBLCK, 1)
-                        msvcrt.locking(f.fileno(), msvcrt.LK_UNLCK, 1)
-                        return True
-                    except OSError:
-                        return False
-                else:
-                    # Unix系统使用fcntl
-                    try:
-                        fcntl.flock(f.fileno(), fcntl.LOCK_EX | fcntl.LOCK_NB)
-                        fcntl.flock(f.fileno(), fcntl.LOCK_UN)
-                        return True
-                    except (IOError, OSError):
-                        return False
+                # 尝试读取文件头部，验证文件可读
+                header = f.read(8)
+                if len(header) < 8:
+                    return False
+                return True
+        except PermissionError:
+            logger.debug(
+                f"🔒 [文件访问检查] 文件被占用（PermissionError）: {video_path}"
+            )
+            return False
         except Exception as e:
             logger.debug(f"🔒 [文件访问检查] 无法访问文件: {e}")
             return False
@@ -629,35 +623,53 @@ class StorageManager:
             文件是否完整
         """
         try:
-            # 检查文件头（ftyp box）
             with open(video_path, "rb") as f:
-                header = f.read(8)
-                if len(header) < 8:
+                # 检查文件大小
+                f.seek(0, 2)
+                file_size = f.tell()
+                if file_size < 100:
+                    logger.debug(f"🔍 [MP4验证] 文件太小: {file_size} bytes")
                     return False
 
-                # MP4文件应该以ftyp开头
-                if not (header[4:8] == b"ftyp" or header[4:8] == b"moov"):
-                    logger.debug(f"🔍 [MP4验证] 文件头无效: {header[4:8]}")
+                # 读取文件头
+                f.seek(0)
+                header = f.read(8)
+                if len(header) < 8:
+                    logger.debug(f"🔍 [MP4验证] 无法读取文件头")
+                    return False
+
+                # 检查文件签名
+                # MP4文件通常以ftyp开头，但也可能以moov开头（罕见）
+                box_type = header[4:8]
+                if box_type not in [b"ftyp", b"moov", b"mdat"]:
+                    logger.debug(f"🔍 [MP4验证] 文件头无效: {box_type}")
                     return False
 
                 # 搜索moov box（包含视频索引信息）
-                # moov box必须在文件末尾或开头（faststart模式）
-                f.seek(0, 2)  # 跳到文件末尾
-                file_size = f.tell()
-
-                if file_size < 100:  # 文件太小，不可能有效
-                    return False
-
-                # 检查文件末尾是否有moov box
-                # 从后向前搜索
-                search_size = min(1024 * 1024, file_size)  # 最多搜索1MB
-                f.seek(max(0, file_size - search_size))
-                tail_data = f.read()
-
-                if b"moov" in tail_data:
+                # 方法1: 检查文件开头（faststart模式）
+                f.seek(0)
+                start_data = f.read(min(1024 * 1024, file_size))  # 读取前1MB
+                if b"moov" in start_data:
+                    logger.debug(f"🔍 [MP4验证] 在文件开头找到moov box")
                     return True
 
-                # 如果没有找到moov，可能还在写入中
+                # 方法2: 检查文件末尾
+                search_size = min(1024 * 1024, file_size)
+                f.seek(max(0, file_size - search_size))
+                tail_data = f.read()
+                if b"moov" in tail_data:
+                    logger.debug(f"🔍 [MP4验证] 在文件末尾找到moov box")
+                    return True
+
+                # 方法3: 检查mdat box之后是否有moov（标准MP4格式）
+                # 读取整个文件搜索moov（对于小文件）
+                if file_size <= 10 * 1024 * 1024:  # 小于10MB的文件
+                    f.seek(0)
+                    full_data = f.read()
+                    if b"moov" in full_data:
+                        logger.debug(f"🔍 [MP4验证] 在文件中找到moov box")
+                        return True
+
                 logger.debug(f"🔍 [MP4验证] 未找到moov box，文件可能不完整")
                 return False
 
@@ -749,17 +761,28 @@ class StorageManager:
             f"⚠️ [文件等待] 等待超时({max_wait}秒)，进行最终检查: {video_path}"
         )
 
-        if self._is_file_accessible(video_path) and self._verify_mp4_integrity(
-            video_path
-        ):
-            current_size = os.path.getsize(video_path)
-            logger.info(
-                f"✅ [文件等待] 最终检查通过: {video_path} ({current_size / 1024 / 1024:.2f}MB)"
-            )
-            return True
+        # 超时后必须确保MP4完整才允许上传
+        try:
+            final_size = os.path.getsize(video_path)
+            if final_size == 0:
+                logger.error(f"❌ [文件等待] 文件大小为0: {video_path}")
+                return False
 
-        logger.error(f"❌ [文件等待] 文件未就绪: {video_path} (文件可能被占用或不完整)")
-        return False
+            # 检查MP4完整性（必须）
+            is_mp4_valid = self._verify_mp4_integrity(video_path)
+            if is_mp4_valid:
+                logger.info(
+                    f"✅ [文件等待] 最终检查通过(MP4完整): {video_path} ({final_size / 1024 / 1024:.2f}MB)"
+                )
+                return True
+            else:
+                logger.error(
+                    f"❌ [文件等待] MP4文件不完整，无法上传: {video_path} ({final_size / 1024 / 1024:.2f}MB)"
+                )
+                return False
+        except Exception as e:
+            logger.error(f"❌ [文件等待] 最终检查失败: {video_path}, 错误: {e}")
+            return False
 
     def _upload_to_minio(
         self, video_path: str, metadata: Dict[str, Any]
@@ -775,11 +798,16 @@ class StorageManager:
             MinIO对象名,失败返回None
         """
         try:
-            # 🔧 关键修复: 等待文件完全写入（确保moov box已写入）
-            if not self._wait_for_file_ready(
-                video_path, max_wait=30.0, stable_checks=3
-            ):
-                logger.error(f"❌ [MinIO上传] 视频文件未就绪: {video_path}")
+            # Worker进程已经等待视频编码完成，这里只需要简单检查文件是否存在
+            if not os.path.exists(video_path):
+                logger.error(f"❌ [MinIO上传] 视频文件不存在: {video_path}")
+                return None
+
+            # 简单验证MP4完整性（moov box）
+            if not self._verify_mp4_integrity(video_path):
+                logger.error(
+                    f"❌ [MinIO上传] 视频文件不完整（缺少moov box）: {video_path}"
+                )
                 return None
 
             # 生成对象名
