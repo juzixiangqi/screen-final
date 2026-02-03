@@ -591,10 +591,6 @@ class ChannelWorker(multiprocessing.Process):
                                 logger.info(
                                     f"✅ 违规事件已通知主进程(文件路径方式): {completed_task.output_path}"
                                 )
-                                else:
-                                    logger.error(
-                                        f"❌ 违规视频文件不存在(等待{waited:.1f}秒后超时): {completed_task.output_path}"
-                                    )
                             except Exception as e:
                                 logger.error(f"❌ 发送违规事件失败: {e}", exc_info=True)
                         else:
