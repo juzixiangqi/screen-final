@@ -10,6 +10,7 @@ import threading
 import time
 import asyncio
 import platform
+import queue
 from typing import Optional, Dict, Any
 from pathlib import Path
 from datetime import datetime
@@ -97,6 +98,11 @@ class StorageManager:
         self._analysis_threads: list[threading.Thread] = []
         self._stop_flag = threading.Event()  # 用于优雅停止的标志
 
+        # 上传任务队列和线程
+        self._upload_queue: queue.Queue = queue.Queue()
+        self._upload_thread: Optional[threading.Thread] = None
+        self._upload_threads: list[threading.Thread] = []
+
         logger.info("存储管理器初始化完成")
 
     def start(self) -> bool:
@@ -165,7 +171,7 @@ class StorageManager:
 
     def handle_violation_event(self, event_data: Dict[str, Any]) -> bool:
         """
-        处理来自Worker进程的违规事件
+        处理来自Worker进程的违规事件 (异步处理,不阻塞主流程)
 
         Args:
             event_data: 违规事件数据,包含:
@@ -178,151 +184,220 @@ class StorageManager:
                 - timestamp: 事件时间戳
 
         Returns:
-            是否处理成功
+            是否成功提交处理任务
         """
         try:
-            with self._lock:
-                channel_id = event_data.get("channel_id")
-                door_id = event_data.get("door_id", "unknown")
-                violation_type = event_data.get("violation_type", "unknown")
-                video_path = event_data.get("video_path")  # 优先使用文件路径
-                frames = event_data.get("frames", [])
-                fps = event_data.get("fps", 30.0)
-                event_timestamp = event_data.get("timestamp", time.time())
+            channel_id = event_data.get("channel_id")
+            door_id = event_data.get("door_id", "unknown")
+            violation_type = event_data.get("violation_type", "unknown")
+            video_path = event_data.get("video_path")
+            frames = event_data.get("frames", [])
 
+            logger.info(f"📥 收到违规事件: {channel_id} - {door_id} - {violation_type}")
+
+            # 快速验证数据有效性（只检查路径是否存在，不检查文件是否已写入完成）
+            if video_path:
+                logger.info(f"✅ 收到视频路径: {video_path}")
+            elif frames:
+                logger.info(f"✅ 收到帧数据: {len(frames)}帧")
+            else:
+                logger.error(f"❌ 违规事件无视频数据: {channel_id} - {violation_type}")
+                return False
+
+            # 将任务提交到后台线程处理,避免阻塞主流程
+            upload_thread = threading.Thread(
+                target=self._process_violation_event,
+                args=(event_data.copy(),),
+                daemon=True,
+                name=f"upload_{channel_id}_{int(time.time())}",
+            )
+
+            with self._lock:
+                self._upload_threads.append(upload_thread)
+
+            upload_thread.start()
+            logger.info(f"🚀 违规事件已提交后台处理: {channel_id}")
+
+            return True
+
+        except Exception as e:
+            logger.error(f"❌ 提交违规事件处理失败: {e}", exc_info=True)
+            return False
+
+    def _process_violation_event(self, event_data: Dict[str, Any]):
+        """
+        在后台线程中处理违规事件 (实际的上传和发送逻辑)
+
+        Args:
+            event_data: 违规事件数据
+        """
+        thread_name = threading.current_thread().name
+        logger.info(f"🧵 [后台线程 {thread_name}] 启动处理")
+
+        try:
+            channel_id = event_data.get("channel_id")
+            door_id = event_data.get("door_id", "unknown")
+            violation_type = event_data.get("violation_type", "unknown")
+            video_path = event_data.get("video_path")
+            frames = event_data.get("frames", [])
+            fps = event_data.get("fps", 30.0)
+            event_timestamp = event_data.get("timestamp", time.time())
+
+            logger.info(
+                f"🔄 [后台] 开始处理违规事件: {channel_id} - {door_id} - {violation_type}, "
+                f"video_path={video_path}, fps={fps}"
+            )
+
+            # 检查MinIO连接状态
+            if self.minio_manager:
                 logger.info(
-                    f"处理违规事件: {channel_id} - {door_id} - {violation_type}"
+                    f"📡 [后台] MinIO连接状态: {self.minio_manager.is_connected()}"
+                )
+            else:
+                logger.error(f"❌ [后台] MinIO管理器未初始化")
+
+            temp_video_path = None
+
+            # 方案1: 优先使用Worker已保存的视频文件
+            if video_path:
+                # 等待文件出现（Worker可能还在编码中）
+                logger.info(f"⏳ [后台] 等待视频文件出现: {video_path}")
+                max_wait_file = 60.0  # 最多等待60秒
+                wait_interval = 0.5
+                waited = 0.0
+
+                while waited < max_wait_file:
+                    if os.path.exists(video_path):
+                        logger.info(
+                            f"✅ [后台] 视频文件已出现: {video_path} (等待{waited:.1f}秒)"
+                        )
+                        temp_video_path = video_path
+                        break
+                    time.sleep(wait_interval)
+                    waited += wait_interval
+
+                if not temp_video_path:
+                    logger.error(f"❌ [后台] 等待视频文件出现超时: {video_path}")
+
+            # 方案2: 兼容旧的帧列表方式
+            if not temp_video_path and frames:
+                logger.info(
+                    f"[后台] 处理帧数据: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧"
                 )
 
-                temp_video_path = None
+                # 确保frames是numpy数组格式
+                if frames and isinstance(frames[0], list):
+                    frames = [np.array(frame, dtype=np.uint8) for frame in frames]
 
-                # 方案1: 优先使用Worker已保存的视频文件 (更高效)
-                if video_path and os.path.exists(video_path):
-                    logger.info(f"✅ 使用Worker已保存的视频文件: {video_path}")
-                    temp_video_path = video_path
-
-                # 方案2: 兼容旧的帧列表方式 (需要重新编码)
-                elif frames:
-                    if not frames:
-                        logger.warning(
-                            f"违规事件无视频数据: {channel_id} - {violation_type}"
-                        )
-                        return False
-
-                    logger.info(
-                        f"处理违规事件: {channel_id} - {door_id} - {violation_type}, {len(frames)}帧"
+                # 保存视频到临时文件
+                temp_video_path = self._save_video_to_temp(
+                    frames, fps, door_id, violation_type
+                )
+                if not temp_video_path:
+                    logger.error(
+                        f"[后台] 保存视频失败: {channel_id} - {violation_type}"
                     )
+                    return
 
-                    # 确保frames是numpy数组格式(从IPC列表转换)
-                    if frames and isinstance(frames[0], list):
-                        # 从IPC接收的是列表格式,需要转换回numpy数组
-                        frames = [np.array(frame, dtype=np.uint8) for frame in frames]
-                        logger.debug(f"已将 {len(frames)} 帧从列表转换为numpy数组")
+            # 检查是否成功获取到视频路径
+            if not temp_video_path:
+                logger.error(
+                    f"[后台] 违规事件无视频数据: {channel_id} - {violation_type}"
+                )
+                return
 
-                    # 保存视频到临时文件
-                    temp_video_path = self._save_video_to_temp(
-                        frames, fps, door_id, violation_type
-                    )
-                    if not temp_video_path:
-                        logger.error(f"保存视频失败: {channel_id} - {violation_type}")
-                        return False
-                else:
-                    logger.error(f"违规事件无视频数据: {channel_id} - {violation_type}")
-                    return False
-
-                # 上传到MinIO
-                video_url = None
-                object_name = None
-                if self.minio_manager and self.minio_manager.is_connected():
+            # 上传到MinIO
+            video_url = None
+            object_name = None
+            logger.info(
+                f"📡 [后台] 检查MinIO状态: minio_manager={self.minio_manager is not None}"
+            )
+            if self.minio_manager:
+                is_connected = self.minio_manager.is_connected()
+                logger.info(f"📡 [后台] MinIO连接状态: {is_connected}")
+                if is_connected:
+                    logger.info(f"📤 [后台] 开始上传视频到MinIO: {temp_video_path}")
                     object_name = self._upload_to_minio(temp_video_path, event_data)
                     if object_name:
-                        # 生成预签名URL (24小时有效期)
                         video_url = self.minio_manager.get_presigned_url(
                             object_name, expires=86400
                         )
-                        logger.info(f"✅ 视频已上传到MinIO: {object_name}")
+                        logger.info(f"✅ [后台] 视频已上传到MinIO: {object_name}")
                     else:
-                        logger.warning(f"⚠️ MinIO上传失败: {temp_video_path}")
-                else:
-                    logger.warning(f"⚠️ MinIO未连接,跳过上传")
-
-                # 发送RabbitMQ消息(第一次:基础违规信息,不含AI分析)
-                if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
-                    # 使用UUID v7生成违规ID
-                    violation_id = str(uuid7())
-
-                    # 生成MinIO对象名
-                    if object_name:
-                        file_name = object_name
-                    else:
-                        file_name = (
-                            f"{channel_id}/{Path(temp_video_path).name}"
-                            if temp_video_path
-                            else f"{channel_id}/unknown.mp4"
+                        logger.error(
+                            f"❌ [后台] MinIO上传失败，返回None: {temp_video_path}"
                         )
-
-                    message_data = {
-                        "violation_id": violation_id,
-                        "violation_type": violation_type,
-                        "message_type": "violation_detected",
-                        "violation_date": datetime.fromtimestamp(
-                            event_timestamp
-                        ).strftime("%Y-%m-%d %H:%M:%S"),
-                        "file_name": file_name,
-                        "bucket": self.minio_bucket_name,
-                    }
-
-                    self.rabbitmq_publisher.publish_violation_message(message_data)
-                    logger.info(
-                        f"✅ RabbitMQ违规消息已发送(第一次): {message_data['violation_id']}"
-                    )
                 else:
-                    logger.warning(f"⚠️ RabbitMQ未连接,跳过消息发送")
+                    logger.warning(f"⚠️ [后台] MinIO未连接,跳过上传")
+            else:
+                logger.error(f"❌ [后台] MinIO管理器未初始化")
 
-                # AI智能分析(异步,不阻塞主流程)
-                if (
-                    self.enable_ai_analysis
-                    and self.glm_analyzer
-                    and temp_video_path
-                    and not self._stop_flag.is_set()
-                ):
-                    logger.info(f"🧠 开始AI智能分析: {temp_video_path}")
-                    # 在后台线程中执行AI分析
-                    analysis_thread = threading.Thread(
-                        target=self._run_ai_analysis,
-                        args=(
-                            channel_id,
-                            door_id,
-                            violation_type,
-                            temp_video_path,
-                            event_timestamp,
-                            video_url,
-                            object_name if "object_name" in locals() else None,
-                        ),
-                        daemon=True,  # 使用daemon线程，不阻塞主程序退出
-                    )
-                    with self._lock:
-                        self._analysis_threads.append(analysis_thread)
-                    analysis_thread.start()
+            # 发送RabbitMQ消息
+            if self.rabbitmq_publisher and self.rabbitmq_publisher.is_connected():
+                violation_id = str(uuid7())
+
+                if object_name:
+                    file_name = object_name
                 else:
-                    if self.enable_ai_analysis and self._stop_flag.is_set():
-                        logger.warning("⚠️ 存储管理器正在停止,跳过AI分析")
-                    elif self.enable_ai_analysis:
-                        logger.debug("AI分析已启用但分析器未初始化,跳过AI分析")
+                    file_name = (
+                        f"{channel_id}/{Path(temp_video_path).name}"
+                        if temp_video_path
+                        else f"{channel_id}/unknown.mp4"
+                    )
 
-                # 注意: 不删除Worker保存的原始视频文件
-                # 只删除我们临时创建的文件(如果有)
-                # if temp_video_path and temp_video_path != video_path and os.path.exists(temp_video_path):
-                #     try:
-                #         os.unlink(temp_video_path)
-                #     except Exception as e:
-                #         logger.warning(f"清理临时文件失败: {e}")
+                message_data = {
+                    "violation_id": violation_id,
+                    "violation_type": violation_type,
+                    "message_type": "violation_detected",
+                    "violation_date": datetime.fromtimestamp(event_timestamp).strftime(
+                        "%Y-%m-%d %H:%M:%S"
+                    ),
+                    "file_name": file_name,
+                    "bucket": self.minio_bucket_name,
+                }
 
-                return True
+                self.rabbitmq_publisher.publish_violation_message(message_data)
+                logger.info(
+                    f"✅ [后台] RabbitMQ违规消息已发送: {message_data['violation_id']}"
+                )
+            else:
+                logger.warning(f"⚠️ [后台] RabbitMQ未连接,跳过消息发送")
+
+            # AI智能分析(异步)
+            if (
+                self.enable_ai_analysis
+                and self.glm_analyzer
+                and temp_video_path
+                and not self._stop_flag.is_set()
+            ):
+                logger.info(f"🧠 [后台] 开始AI智能分析: {temp_video_path}")
+                analysis_thread = threading.Thread(
+                    target=self._run_ai_analysis,
+                    args=(
+                        channel_id,
+                        door_id,
+                        violation_type,
+                        temp_video_path,
+                        event_timestamp,
+                        video_url,
+                        object_name,
+                    ),
+                    daemon=True,
+                )
+                with self._lock:
+                    self._analysis_threads.append(analysis_thread)
+                analysis_thread.start()
+
+            logger.info(f"✅ [后台] 违规事件处理完成: {channel_id}")
 
         except Exception as e:
-            logger.error(f"❌ 处理违规事件失败: {e}", exc_info=True)
-            return False
+            logger.error(f"❌ [后台] 处理违规事件失败: {e}", exc_info=True)
+        finally:
+            # 从活跃线程列表中移除
+            with self._lock:
+                current_thread = threading.current_thread()
+                if current_thread in self._upload_threads:
+                    self._upload_threads.remove(current_thread)
 
     def _run_ai_analysis(
         self,
@@ -798,17 +873,34 @@ class StorageManager:
             MinIO对象名,失败返回None
         """
         try:
-            # Worker进程已经等待视频编码完成，这里只需要简单检查文件是否存在
+            logger.info(f"🚀 [MinIO上传] 开始上传流程: {video_path}")
+
+            # Worker进程已经等待视频编码完成，但低性能机器上可能还在写入
+            # 这里需要等待文件完全就绪
             if not os.path.exists(video_path):
                 logger.error(f"❌ [MinIO上传] 视频文件不存在: {video_path}")
                 return None
 
-            # 简单验证MP4完整性（moov box）
+            logger.info(f"📁 [MinIO上传] 文件存在，开始等待文件就绪")
+
+            # 等待文件完全写入并稳定（关键修复：低性能机器上ffmpeg可能还在flush数据）
+            wait_result = self._wait_for_file_ready(
+                video_path, max_wait=30.0, stable_checks=3
+            )
+            if not wait_result:
+                logger.error(f"❌ [MinIO上传] 等待视频文件就绪超时或失败: {video_path}")
+                return None
+
+            logger.info(f"✅ [MinIO上传] 文件已就绪，开始验证MP4完整性")
+
+            # 验证MP4完整性（moov box）
             if not self._verify_mp4_integrity(video_path):
                 logger.error(
                     f"❌ [MinIO上传] 视频文件不完整（缺少moov box）: {video_path}"
                 )
                 return None
+
+            logger.info(f"✅ [MinIO上传] MP4验证通过，准备上传")
 
             # 生成对象名
             object_name = (
@@ -857,16 +949,22 @@ class StorageManager:
         # 设置停止标志,阻止新的AI分析任务
         self._stop_flag.set()
 
-        # AI分析线程是daemon线程，不需要等待，主程序退出时会自动终止
+        # AI分析线程和上传线程都是daemon线程，不需要等待，主程序退出时会自动终止
         # 只需要记录当前活跃的线程数量用于日志
         with self._lock:
-            active_count = sum(1 for t in self._analysis_threads if t.is_alive())
-            if active_count > 0:
+            active_analysis_count = sum(
+                1 for t in self._analysis_threads if t.is_alive()
+            )
+            active_upload_count = sum(1 for t in self._upload_threads if t.is_alive())
+            total_active = active_analysis_count + active_upload_count
+
+            if total_active > 0:
                 logger.info(
-                    f"📊 当前有 {active_count} 个AI分析线程运行中（daemon线程，将在程序退出时自动终止）"
+                    f"📊 当前有 {active_analysis_count} 个AI分析线程和 {active_upload_count} 个上传线程运行中（daemon线程，将在程序退出时自动终止）"
                 )
             # 清空线程列表
             self._analysis_threads.clear()
+            self._upload_threads.clear()
 
         # 关闭RabbitMQ连接
         if self.rabbitmq_publisher:

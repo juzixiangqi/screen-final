@@ -593,8 +593,15 @@ class MultiProcessManager:
             channel_id: 通道ID
 
         Returns:
-            numpy数组格式的帧，或None
+            numpy数组格式的帧，或None（如果Worker已结束）
         """
+        # 首先检查Worker是否还在运行
+        worker = self.workers.get(channel_id)
+        if worker and not worker.is_alive():
+            # Worker已结束，不再返回帧
+            logger.debug(f"Worker已结束，停止推流: {channel_id}")
+            return None
+
         ipc = self.ipc_handlers.get(channel_id)
         if not ipc:
             logger.debug(f"获取帧失败: {channel_id}, IPC处理器不存在")
