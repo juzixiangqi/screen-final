@@ -619,6 +619,174 @@ screenFinal/
 9. **批处理优化**: VideoBuffer使用批处理减少锁竞争,提升并发性能
 10. **高精度帧率控制**: Windows系统设置1ms计时器精度,提升帧率控制精度
 
+## MinIO视频上传成功经验
+
+### 问题背景
+之前生成的违规视频在本地可以正常播放,但上传到MinIO后无法正常播放。经过排查,发现是以下几个关键点没有处理好。
+
+### 关键注意点
+
+#### 1. 必须设置Content-Type (最重要)
+
+上传视频到MinIO时,**必须显式设置 `content_type='video/mp4'`**,否则浏览器无法正确识别视频格式,导致无法播放。
+
+```python
+# storage/storage_manager.py:922-927
+self.minio_manager._client.fput_object(
+    bucket_name=self.minio_bucket_name,
+    object_name=object_name,
+    file_path=video_path,
+    content_type="video/mp4",  # ✅ 关键:必须设置正确的Content-Type
+)
+```
+
+#### 2. 等待文件完全写入
+
+在低性能机器上,ffmpeg可能还在flush数据到磁盘,需要等待文件完全稳定后再上传。
+
+```python
+# storage/storage_manager.py:887-892
+# 等待文件完全写入并稳定
+wait_result = self._wait_for_file_ready(
+    video_path, max_wait=30.0, stable_checks=3
+)
+```
+
+等待策略包括:
+- **文件大小稳定**: 连续多次检查文件大小不再变化
+- **文件可访问**: 确保文件没有被其他进程独占锁定
+- **MP4完整性**: 验证moov box是否存在
+
+#### 3. 验证MP4文件完整性
+
+上传前必须检查MP4文件的完整性,特别是 **moov box**(视频索引信息)是否存在。
+
+```python
+# storage/storage_manager.py:897-901
+# 验证MP4完整性(moov box)
+if not self._verify_mp4_integrity(video_path):
+    logger.error(f"视频文件不完整(缺少moov box): {video_path}")
+    return None
+```
+
+检查方法:
+- 读取文件头确认是有效的MP4格式
+- 搜索 `moov` box(通常在文件开头或末尾)
+- 确认文件大小合理(不为0或过小)
+
+#### 4. 视频编码参数设置
+
+使用ffmpeg编码时,需要使用以下参数确保浏览器兼容性:
+
+```python
+# storage/minio_storage.py:120-153
+cmd = [
+    "ffmpeg",
+    "-y",
+    "-f", "rawvideo",
+    "-vcodec", "rawvideo",
+    "-s", f"{width}x{height}",
+    "-pix_fmt", "bgr24",  # OpenCV默认BGR格式
+    "-r", str(fps),
+    "-i", "-",  # 从标准输入读取
+    "-c:v", "libx264",
+    "-profile:v", "baseline",  # 使用Baseline Profile确保最大兼容性
+    "-level", "3.0",  # 兼容性级别
+    "-crf", str(crf),
+    "-preset", preset,
+    "-pix_fmt", "yuv420p",  # ✅ 确保浏览器兼容
+    "-movflags", "+faststart",  # ✅ 优化流媒体播放(moov box前置)
+    "-maxrate", MAX_VIDEO_BITRATE,
+    "-bufsize", "4M",
+    output_path,
+]
+```
+
+**关键参数说明:**
+- `-pix_fmt yuv420p`: 使用YUV 4:2:0像素格式,这是浏览器兼容性最好的格式
+- `-movflags +faststart`: 将moov box移到文件开头,支持边下载边播放
+- `-profile:v baseline`: 使用H.264 Baseline Profile,兼容性最好
+
+#### 5. Windows平台特殊处理
+
+Windows上需要重定向stdout/stderr到DEVNULL,避免管道缓冲区满导致死锁:
+
+```python
+# storage/minio_storage.py:157-172
+import platform
+
+if platform.system() == "Windows":
+    process = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+    )
+else:
+    process = subprocess.Popen(
+        cmd,
+        stdin=subprocess.PIPE,
+        stdout=subprocess.PIPE,
+        stderr=subprocess.PIPE,
+    )
+```
+
+### 完整流程
+
+```
+违规视频生成流程:
+1. Worker进程检测到违规 → 触发录制
+2. 从BufferManager提取帧数据
+3. 使用ffmpeg编码为MP4(H.264, yuv420p, faststart)
+4. Worker进程等待编码完成,保存视频文件
+5. Worker进程通过IPC发送violation_event_file消息(包含video_path)
+6. 主进程StorageManager接收消息
+7. 等待文件完全写入并稳定(检查大小、可访问性、MP4完整性)
+8. 上传视频到MinIO(必须设置content_type='video/mp4')
+9. 生成预签名URL
+10. 发送RabbitMQ消息通知
+```
+
+### 验证方法
+
+```python
+# 下载并验证MinIO中的视频
+from storage.minio_storage import MinIOStorageManager
+import cv2
+
+minio = MinIOStorageManager(...)
+minio.connect()
+
+# 下载视频
+minio._client.fget_object(bucket, object_name, local_path)
+
+# 验证视频
+cap = cv2.VideoCapture(local_path)
+if cap.isOpened():
+    frame_count = int(cap.get(cv2.CAP_PROP_FRAME_COUNT))
+    fps = cap.get(cv2.CAP_PROP_FPS)
+    print(f"视频正常: {frame_count}帧, {fps}fps")
+else:
+    print("视频无法打开!")
+```
+
+### 常见问题排查
+
+**Q: 视频上传到MinIO后无法播放**
+- 检查是否设置了 `content_type='video/mp4'`
+- 检查MP4文件是否完整(moov box是否存在)
+- 检查视频编码参数是否正确(yuv420p, faststart)
+
+**Q: 视频文件损坏或不完整**
+- 确保上传前等待文件完全写入(`_wait_for_file_ready`)
+- 检查ffmpeg编码是否成功完成
+- 验证MP4完整性(`_verify_mp4_integrity`)
+
+**Q: 浏览器无法播放视频**
+- 确认使用 `yuv420p` 像素格式
+- 确认启用 `faststart` 标志
+- 确认设置正确的Content-Type
+
 ## Deprecated Code
 
 项目经过多次架构演进，从单进程→多线程→多进程。为保持代码库清晰，所有旧架构代码已移动到 [deprecated/](deprecated/) 文件夹。
