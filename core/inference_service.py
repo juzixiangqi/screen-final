@@ -64,8 +64,8 @@ class InferenceService(multiprocessing.Process):
     def __init__(
         self,
         model_path: str,
+        class_configs: List[Dict[str, Any]],
         confidence_threshold: float = 0.5,
-        class_configs: Optional[List[Dict[str, Any]]] = None,
         imgsz: int = 640,
         batch_size: int = 4,
         max_queue_size: int = 100,
@@ -76,8 +76,8 @@ class InferenceService(multiprocessing.Process):
 
         Args:
             model_path: YOLO模型路径
+            class_configs: 类别配置列表（必需）
             confidence_threshold: 全局置信度阈值
-            class_configs: 类别配置列表
             imgsz: 输入图像尺寸
             batch_size: 批处理大小
             max_queue_size: 请求队列最大长度

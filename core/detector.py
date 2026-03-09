@@ -64,20 +64,11 @@ class DetectionResult:
 class YOLODetector:
     """YOLO检测器"""
 
-    # 默认类别名称（仅用于向后兼容，当未提供配置且无法从模型读取时使用）
-    _DEFAULT_CLASS_NAMES = {
-        0: "person",
-        1: "door_open",
-        2: "warning_light",
-        3: "squat",
-        4: "door_out",
-    }
-
     def __init__(
         self,
         model_path: str,
+        class_configs: List[Dict[str, Any]],
         confidence_threshold: float = 0.5,
-        class_configs: Optional[List[Dict[str, Any]]] = None,
         device: Optional[str] = None,
         imgsz: int = 640,
         enable_performance_logging: bool = False,
@@ -87,42 +78,33 @@ class YOLODetector:
 
         Args:
             model_path: 模型文件路径
-            confidence_threshold: 全局置信度阈值(向后兼容)
             class_configs: 类别配置列表，每个字典包含 class_id, name, confidence, enabled
+            confidence_threshold: 全局置信度阈值
             device: 计算设备，None表示自动选择
             imgsz: 输入图像尺寸
             enable_performance_logging: 是否启用性能日志
         """
+        if not class_configs:
+            raise ValueError("必须提供 class_configs 类别配置")
+
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
         self.imgsz = imgsz
         self.device = device
         self.enable_performance_logging = enable_performance_logging
 
-        # 解析类别配置（优先使用传入的配置）
+        # 解析类别配置
         self._class_configs: Dict[int, Dict[str, Any]] = {}
         self._enabled_classes: set = set()
-        self._user_provided_configs = bool(class_configs)
 
-        if class_configs:
-            # 使用用户提供的配置
-            for config in class_configs:
-                class_id = config["class_id"]
-                self._class_configs[class_id] = {
-                    "name": config.get("name", f"class_{class_id}"),
-                    "confidence": config.get("confidence", confidence_threshold),
-                    "enabled": config.get("enabled", True),
-                }
-                if config.get("enabled", True):
-                    self._enabled_classes.add(class_id)
-        else:
-            # 未提供配置，使用默认类别作为初始值（后续可从模型更新）
-            for class_id, name in self._DEFAULT_CLASS_NAMES.items():
-                self._class_configs[class_id] = {
-                    "name": name,
-                    "confidence": confidence_threshold,
-                    "enabled": True,
-                }
+        for config in class_configs:
+            class_id = config["class_id"]
+            self._class_configs[class_id] = {
+                "name": config.get("name", f"class_{class_id}"),
+                "confidence": config.get("confidence", confidence_threshold),
+                "enabled": config.get("enabled", True),
+            }
+            if config.get("enabled", True):
                 self._enabled_classes.add(class_id)
 
         self.model: Optional[YOLO] = None
@@ -143,8 +125,7 @@ class YOLODetector:
         """获取类别名称"""
         if class_id in self._class_configs:
             return self._class_configs[class_id]["name"]
-        # 最后后备：使用默认类别名称或动态生成
-        return self._DEFAULT_CLASS_NAMES.get(class_id, f"class_{class_id}")
+        raise KeyError(f"类别ID {class_id} 未在配置中定义")
 
     def get_class_confidence(self, class_id: int) -> float:
         """获取类别的置信度阈值"""
@@ -181,17 +162,6 @@ class YOLODetector:
                 num_classes = len(self.model.names)
                 logger.info(f"模型共有 {num_classes} 个类别")
                 logger.info(f"模型内置类别映射: {model_names}")
-
-                # 如果用户未提供配置，从模型自动读取类别
-                if not self._user_provided_configs and not self._class_configs:
-                    logger.info("未提供类别配置，从模型自动读取类别...")
-                    for class_id, name in model_names.items():
-                        self._class_configs[class_id] = {
-                            "name": name,
-                            "confidence": self.confidence_threshold,
-                            "enabled": True,
-                        }
-                        self._enabled_classes.add(class_id)
 
                 # 显示实际使用的类别映射
                 used_names = {
