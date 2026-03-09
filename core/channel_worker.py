@@ -92,6 +92,18 @@ class ChannelWorker(multiprocessing.Process):
         self.start_time = 0
         self.last_fps_update = 0
 
+        # 绘制缓存优化: 避免重复绘制
+        self._last_detections_hash = None  # 上次检测结果哈希
+        self._last_frame_count_for_fps = 0  # 上次更新FPS显示的帧计数
+        self._cached_annotated_frame = None  # 缓存的标注帧
+        self._fps_display_interval = 30  # FPS显示更新间隔(帧)
+
+        # 日志频率控制
+        self._last_log_time = 0  # 上次日志时间
+        self._log_interval = 5.0  # 日志输出间隔(秒)
+        self._frame_log_interval = 150  # 帧日志间隔(约5秒@30fps)
+        self._early_log_frames = 10  # 前N帧每帧都记录
+
     def run(self):
         """
         Worker进程主循环
@@ -578,29 +590,39 @@ class ChannelWorker(multiprocessing.Process):
                 try:
                     frame_buffer = self.ipc.get_frame_buffer()
 
-                    # 详细日志：前10帧每帧都记录，之后每5秒记录一次
-                    if self.frame_count < 10:
-                        logger.info(
-                            f"📤 [{self.channel_id}] 写入帧#{self.frame_count}: frame_shape={annotated_frame.shape}, buffer_shape={frame_buffer.shape}"
-                        )
-                    elif self.frame_count % 150 == 0:  # 假设30fps, 150帧约5秒
-                        logger.info(
-                            f"📤 [{self.channel_id}] 定期日志: 已写入{self.frame_count}帧, shape={annotated_frame.shape}"
-                        )
+                    # 优化日志频率：前N帧每帧记录，之后按间隔记录
+                    current_time = time.time()
+                    should_log = (
+                        self.frame_count < self._early_log_frames  # 前N帧
+                        or (current_time - self._last_log_time)
+                        >= self._log_interval  # 间隔控制
+                    )
+
+                    if should_log:
+                        if self.frame_count < self._early_log_frames:
+                            logger.info(
+                                f"📤 [{self.channel_id}] 写入帧#{self.frame_count}: frame_shape={annotated_frame.shape}, buffer_shape={frame_buffer.shape}"
+                            )
+                        else:
+                            logger.info(
+                                f"📤 [{self.channel_id}] 定期日志: 已写入{self.frame_count}帧, shape={annotated_frame.shape}"
+                            )
+                        self._last_log_time = current_time
 
                     frame_buffer.put_frame(annotated_frame)
 
                 except Exception as e:
-                    # 前10帧如果出错，详细记录
-                    if self.frame_count < 10:
+                    # 前N帧如果出错，详细记录
+                    if self.frame_count < self._early_log_frames:
                         logger.error(
                             f"❌ [{self.channel_id}] 帧#{self.frame_count}写入失败: {e}",
                             exc_info=True,
                         )
-                    else:
+                    elif (time.time() - self._last_log_time) >= self._log_interval:
                         logger.warning(
                             f"⚠️ [{self.channel_id}] 帧写入失败(帧#{self.frame_count}): {e}"
                         )
+                        self._last_log_time = time.time()
             else:
                 # 定期记录为什么没有写入
                 if self.frame_count < 10 or self.frame_count % 150 == 0:
@@ -715,39 +737,82 @@ class ChannelWorker(multiprocessing.Process):
         self.ipc.report_status(status)
 
     def _draw_detections(self, frame: np.ndarray, detections) -> np.ndarray:
-        """在帧上绘制检测框和标注"""
+        """
+        在帧上绘制检测框和标注 (优化版: 缓存机制减少重复绘制)
+
+        优化策略:
+        - 只有当检测结果变化时才重新绘制检测框
+        - FPS显示每N帧更新一次
+        - 使用帧哈希快速判断是否需要重绘
+        """
+        import hashlib
+
+        # 计算检测结果的简单哈希 (检测框数量+类别+置信度)
+        detections_key = ""
+        for det in detections:
+            detections_key += (
+                f"{det.class_id}{det.bbox[0]}{det.bbox[1]}{int(det.confidence * 100)}"
+            )
+        current_hash = hashlib.md5(detections_key.encode()).hexdigest()[:8]
+
+        # 检查是否需要更新FPS显示
+        need_fps_update = (
+            self.frame_count - self._last_frame_count_for_fps
+        ) >= self._fps_display_interval
+
+        # 如果检测结果没有变化且不需要更新FPS,直接返回缓存帧
+        if (
+            current_hash == self._last_detections_hash
+            and not need_fps_update
+            and self._cached_annotated_frame is not None
+        ):
+            return self._cached_annotated_frame
+
+        # 需要重新绘制
         annotated_frame = frame.copy()
 
-        for detection in detections:
-            # 绘制边界框
-            x1, y1, x2, y2 = detection.bbox
-            cv2.rectangle(
-                annotated_frame, (int(x1), int(y1)), (int(x2), int(y2)), (0, 255, 0), 2
-            )
+        # 绘制检测框和标签 (仅在检测结果变化时)
+        if current_hash != self._last_detections_hash:
+            for detection in detections:
+                x1, y1, x2, y2 = detection.bbox
+                cv2.rectangle(
+                    annotated_frame,
+                    (int(x1), int(y1)),
+                    (int(x2), int(y2)),
+                    (0, 255, 0),
+                    2,
+                )
 
-            # 绘制标签
-            label = f"{detection.class_name}: {detection.confidence:.2f}"
+                label = f"{detection.class_name}: {detection.confidence:.2f}"
+                cv2.putText(
+                    annotated_frame,
+                    label,
+                    (int(x1), int(y1) - 10),
+                    cv2.FONT_HERSHEY_SIMPLEX,
+                    0.5,
+                    (0, 255, 0),
+                    2,
+                )
+
+        # 绘制统计信息 (按间隔更新)
+        if need_fps_update or self._last_detections_hash is None:
+            elapsed = time.time() - self.start_time
+            fps = self.frame_count / elapsed if elapsed > 0 else 0.0
+            info_text = f"Frame: {self.frame_count} | FPS: {fps:.1f}"
             cv2.putText(
                 annotated_frame,
-                label,
-                (int(x1), int(y1) - 10),
+                info_text,
+                (10, 30),
                 cv2.FONT_HERSHEY_SIMPLEX,
-                0.5,
+                1,
                 (0, 255, 0),
                 2,
             )
+            self._last_frame_count_for_fps = self.frame_count
 
-        # 绘制统计信息
-        info_text = f"Frame: {self.frame_count} | FPS: {self.frame_count / (time.time() - self.start_time):.1f}"
-        cv2.putText(
-            annotated_frame,
-            info_text,
-            (10, 30),
-            cv2.FONT_HERSHEY_SIMPLEX,
-            1,
-            (0, 255, 0),
-            2,
-        )
+        # 更新缓存
+        self._last_detections_hash = current_hash
+        self._cached_annotated_frame = annotated_frame.copy()
 
         return annotated_frame
 

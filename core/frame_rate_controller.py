@@ -51,7 +51,7 @@ class HighPrecisionFrameController:
         # Windows: 设置系统计时器精度为1ms
         # 这将提高time.sleep()的精度,从默认15ms降到1ms
         self.windows_timer_enabled = False
-        if sys.platform == 'win32':
+        if sys.platform == "win32":
             try:
                 # timeBeginPeriod(1) 设置最小定时器分辨率为1ms
                 ctypes.windll.winmm.timeBeginPeriod(1)
@@ -84,20 +84,22 @@ class HighPrecisionFrameController:
         now = time.perf_counter()
         remaining = self.next_frame_time - now
 
-        # Windows: 休眠+忙等待组合
-        if sys.platform == 'win32' and remaining > 0:
-            if remaining > 0.002:  # > 2ms
-                # 先休眠剩余时间-1ms,留1ms给忙等待
-                sleep_time = max(0, remaining - 0.001)
+        # 智能休眠策略: 使用分段休眠避免忙等待
+        if remaining > 0:
+            # 分段休眠策略:
+            # - 大部分时间使用sleep(高精度计时器)
+            # - 最后使用条件变量或事件等待,避免忙等待
+            if remaining > 0.005:  # > 5ms
+                # 休眠剩余时间的90%,留10%做微调
+                sleep_time = remaining * 0.9
                 time.sleep(sleep_time)
-
-            # 最后2ms使用忙等待,消除sleep误差
-            while time.perf_counter() < self.next_frame_time:
-                pass
-
-        # Linux/macOS: 直接休眠
-        elif remaining > 0:
-            time.sleep(remaining)
+                # 使用短间隔轮询替代忙等待
+                while time.perf_counter() < self.next_frame_time:
+                    time.sleep(0.0001)  # 0.1ms微休眠,减少CPU占用
+            else:
+                # 短时间直接使用微休眠
+                while time.perf_counter() < self.next_frame_time:
+                    time.sleep(0.0001)
 
         # 更新下一帧时间
         self.next_frame_time += self.frame_interval
@@ -108,7 +110,9 @@ class HighPrecisionFrameController:
         if self.frame_count == 0 or self.next_frame_time is None:
             return 0.0
 
-        elapsed = time.perf_counter() - (self.next_frame_time - self.frame_count * self.frame_interval)
+        elapsed = time.perf_counter() - (
+            self.next_frame_time - self.frame_count * self.frame_interval
+        )
         if elapsed > 0:
             return self.frame_count / elapsed
         return 0.0
@@ -120,7 +124,7 @@ class HighPrecisionFrameController:
 
     def __del__(self):
         """清理: 恢复Windows计时器精度"""
-        if sys.platform == 'win32' and self.windows_timer_enabled:
+        if sys.platform == "win32" and self.windows_timer_enabled:
             try:
                 # timeEndPeriod(1) 恢复默认定时器分辨率
                 ctypes.windll.winmm.timeEndPeriod(1)
@@ -211,9 +215,9 @@ class RealtimeFrameHandler:
     def get_stats(self) -> dict:
         """获取统计信息"""
         return {
-            'queue_size': self.frame_queue.qsize(),
-            'dropped_frames': self.dropped_frames,
-            'last_frame_time': self.last_frame_time
+            "queue_size": self.frame_queue.qsize(),
+            "dropped_frames": self.dropped_frames,
+            "last_frame_time": self.last_frame_time,
         }
 
     def reset_stats(self):
@@ -242,14 +246,14 @@ class FrameRateControllerFactory:
         Returns:
             HighPrecisionFrameController 或 RealtimeFrameHandler
         """
-        if source_type == 'file':
+        if source_type == "file":
             if source_fps is None or source_fps <= 0:
                 raise ValueError(f"本地视频文件需要提供有效fps: {source_fps}")
 
             logger.info(f"创建高精度帧率控制器,目标fps: {source_fps}")
             return HighPrecisionFrameController(target_fps=source_fps)
 
-        elif source_type == 'camera':
+        elif source_type == "camera":
             logger.info("创建实时帧处理器(最新帧优先模式)")
             return RealtimeFrameHandler()
 
@@ -263,7 +267,7 @@ if __name__ == "__main__":
 
     logging.basicConfig(
         level=logging.INFO,
-        format='%(asctime)s - %(name)s - %(levelname)s - %(message)s'
+        format="%(asctime)s - %(name)s - %(levelname)s - %(message)s",
     )
 
     # 测试1: 高精度帧率控制器
@@ -276,11 +280,13 @@ if __name__ == "__main__":
         controller.wait_for_next_frame()
         if (i + 1) % 10 == 0:
             actual_fps = controller.get_actual_fps()
-            print(f"已处理 {i+1} 帧, 实际fps: {actual_fps:.2f}")
+            print(f"已处理 {i + 1} 帧, 实际fps: {actual_fps:.2f}")
 
     elapsed = time.time() - start_time
     actual_fps = 57 / elapsed
-    print(f"✅ 完成! 耗时: {elapsed:.3f}秒, 实际fps: {actual_fps:.2f}, 误差: {abs(actual_fps - 57.0):.2f}fps")
+    print(
+        f"✅ 完成! 耗时: {elapsed:.3f}秒, 实际fps: {actual_fps:.2f}, 误差: {abs(actual_fps - 57.0):.2f}fps"
+    )
 
     # 测试2: 实时帧处理器
     print("\n=== 测试2: 实时帧处理器 ===")
@@ -288,6 +294,7 @@ if __name__ == "__main__":
 
     # 模拟添加帧
     import numpy as np
+
     for i in range(10):
         frame = np.zeros((480, 640, 3), dtype=np.uint8)
         handler.add_frame(frame)

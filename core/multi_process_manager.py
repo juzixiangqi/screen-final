@@ -409,13 +409,21 @@ class MultiProcessManager:
             logger.error(f"❌ Worker重启失败: {channel_id}")
 
     def _collect_status(self):
-        """收集Worker状态(状态收集线程)"""
+        """收集Worker状态(状态收集线程) - 优化版: 自适应轮询频率"""
         logger.info("状态收集线程已启动")
+
+        # 自适应轮询配置
+        base_poll_interval = 0.1  # 基础轮询间隔(秒)
+        max_poll_interval = 0.5  # 最大轮询间隔(秒)
+        current_poll_interval = base_poll_interval
+        consecutive_empty_polls = 0  # 连续空轮询计数
+        max_empty_polls = 5  # 达到此值后增加轮询间隔
 
         while self.is_running:
             try:
+                has_messages = False
+
                 # 从所有IPC队列获取状态报告
-                # 🔧 修复: 使用list()创建副本,避免迭代时字典大小改变
                 for channel_id, ipc in list(self.ipc_handlers.items()):
                     # 非阻塞获取所有待处理消息
                     msg_count = 0
@@ -429,22 +437,32 @@ class MultiProcessManager:
                             break
 
                         msg_count += 1
+                        has_messages = True
                         msg_type = report.get("type")
-
-                        # 🔴 重要: 确保打印所有消息类型,不要使用logger.debug
-                        logger.info(f"📨 主进程收到消息: {msg_type} from {channel_id}")
 
                         # 处理状态报告
                         self._process_status_report(report)
 
-                    if msg_count > 0:
-                        logger.info(f"从 {channel_id} 收到 {msg_count} 条消息")
+                # 自适应调整轮询频率
+                if has_messages:
+                    # 收到消息，恢复基础轮询频率
+                    consecutive_empty_polls = 0
+                    current_poll_interval = base_poll_interval
+                else:
+                    consecutive_empty_polls += 1
+                    if consecutive_empty_polls >= max_empty_polls:
+                        # 连续多次无消息，增加轮询间隔
+                        current_poll_interval = min(
+                            current_poll_interval * 1.5, max_poll_interval
+                        )
+                        consecutive_empty_polls = 0
 
-                # 休眠0.1秒
-                time.sleep(0.1)
+                # 休眠
+                time.sleep(current_poll_interval)
 
             except Exception as e:
                 logger.error(f"状态收集线程异常: {e}", exc_info=True)
+                time.sleep(base_poll_interval)
 
         logger.info("状态收集线程已退出")
 

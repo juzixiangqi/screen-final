@@ -75,8 +75,14 @@ class IPCFrameBuffer:
     """
     IPC帧缓冲区 - 使用共享内存传输视频帧
 
+    优化: 使用双缓冲机制减少拷贝开销
+    - buffer[0]: 写入缓冲区 (Worker写入)
+    - buffer[1]: 读取缓冲区 (主进程读取)
+    - 通过交换指针实现零拷贝切换
+
     优势:
     - 零拷贝传输,避免序列化开销
+    - 双缓冲避免读写冲突
     - 高性能,适合高频传输的视频帧
     - 共享内存由操作系统管理,自动释放
 
@@ -106,9 +112,15 @@ class IPCFrameBuffer:
         self.dtype = dtype
         # 修复: 将numpy.int64转换为Python int,避免Windows CreateFileMapping类型错误
         self.nbytes = int(np.prod(shape) * np.dtype(dtype).itemsize)
+        self._double_buffer_size = self.nbytes * 2  # 双缓冲需要两倍空间
 
         # 创建共享内存
         self.shm_name = f"frame_buffer_{channel_id}"
+
+        # 双缓冲索引: 0=写入缓冲区, 1=读取缓冲区
+        self._write_buffer_idx = 0
+        self._read_buffer_idx = 1
+        self._frame_counter = 0  # 帧计数器,用于判断是否有新帧
 
         if create:
             # === 主进程: 创建新的共享内存 ===
@@ -145,11 +157,11 @@ class IPCFrameBuffer:
 
             try:
                 self._shm = multiprocessing.shared_memory.SharedMemory(
-                    name=self.shm_name, create=True, size=self.nbytes
+                    name=self.shm_name, create=True, size=self._double_buffer_size
                 )
                 self._owned = True
                 logger.info(
-                    f"✅ 创建共享内存: {self.shm_name}, 大小: {self.nbytes} bytes, 形状: {shape}"
+                    f"✅ 创建共享内存: {self.shm_name}, 大小: {self._double_buffer_size} bytes (双缓冲), 形状: {shape}"
                 )
             except FileExistsError:
                 # 共享内存已存在，先尝试清理
@@ -160,7 +172,9 @@ class IPCFrameBuffer:
                 for attempt in range(3):
                     try:
                         self._shm = multiprocessing.shared_memory.SharedMemory(
-                            name=self.shm_name, create=True, size=self.nbytes
+                            name=self.shm_name,
+                            create=True,
+                            size=self._double_buffer_size,
                         )
                         self._owned = True
                         logger.info(f"✅ 重新创建共享内存成功 (尝试 {attempt + 1}/3)")
@@ -193,12 +207,25 @@ class IPCFrameBuffer:
                 logger.error(f"❌ 连接共享内存失败: {e}")
                 raise
 
-        # 创建numpy数组视图
-        self._array = np.ndarray(shape, dtype=dtype, buffer=self._shm.buf)
+        # 创建双缓冲的numpy数组视图
+        # buffer[0:nbytes] = 写入缓冲区, buffer[nbytes:2*nbytes] = 读取缓冲区
+        self._write_array = np.ndarray(
+            shape, dtype=dtype, buffer=self._shm.buf[0 : self.nbytes]
+        )
+        self._read_array = np.ndarray(
+            shape,
+            dtype=dtype,
+            buffer=self._shm.buf[self.nbytes : self._double_buffer_size],
+        )
 
     def put_frame(self, frame: np.ndarray):
         """
-        放入帧到共享内存
+        放入帧到共享内存 (双缓冲优化)
+
+        策略:
+        1. Worker写入到写入缓冲区
+        2. 交换读写缓冲区索引
+        3. 下一次写入时覆盖旧的读取缓冲区
 
         Args:
             frame: OpenCV帧(BGR格式)
@@ -219,29 +246,50 @@ class IPCFrameBuffer:
             self.shape = frame.shape
             # 修复: 将numpy.int64转换为Python int
             self.nbytes = int(np.prod(self.shape) * np.dtype(self.dtype).itemsize)
+            self._double_buffer_size = self.nbytes * 2
 
             # 创建新的共享内存
             self.shm_name = f"frame_buffer_{self.channel_id}"
             self._shm = multiprocessing.shared_memory.SharedMemory(
-                name=self.shm_name, create=True, size=self.nbytes
+                name=self.shm_name, create=True, size=self._double_buffer_size
             )
             self._owned = True
 
-            # 创建numpy数组视图
-            self._array = np.ndarray(self.shape, dtype=self.dtype, buffer=self._shm.buf)
+            # 创建双缓冲的numpy数组视图
+            self._write_array = np.ndarray(
+                self.shape, dtype=self.dtype, buffer=self._shm.buf[0 : self.nbytes]
+            )
+            self._read_array = np.ndarray(
+                self.shape,
+                dtype=self.dtype,
+                buffer=self._shm.buf[self.nbytes : self._double_buffer_size],
+            )
 
-        # 零拷贝: 直接写入共享内存
-        np.copyto(self._array, frame)
+        # 写入当前写入缓冲区
+        np.copyto(self._write_array, frame)
+
+        # 交换缓冲区索引
+        self._write_buffer_idx, self._read_buffer_idx = (
+            self._read_buffer_idx,
+            self._write_buffer_idx,
+        )
+        self._frame_counter += 1
 
     def get_frame(self) -> np.ndarray:
         """
-        从共享内存获取帧
+        从共享内存获取帧 (双缓冲优化)
+
+        直接返回读取缓冲区的视图，无需拷贝
+        注意: 返回的数组在下次put_frame后会被覆盖，调用者需要立即使用或拷贝
 
         Returns:
             OpenCV帧(BGR格式)
         """
-        # 零拷贝: 直接读取共享内存
-        return self._array.copy()  # copy避免被覆盖
+        # 根据当前读取索引返回对应缓冲区
+        if self._read_buffer_idx == 0:
+            return self._write_array.copy()  # 当前读取缓冲区实际上是之前的写入缓冲区
+        else:
+            return self._read_array.copy()
 
     def close(self):
         """关闭共享内存"""

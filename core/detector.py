@@ -225,11 +225,13 @@ class YOLODetector:
 
             # 注意: 不传递device参数,让模型使用已经加载的设备
             # 传递device可能会覆盖模型已设置的cuda设备
+            # 使用stream=True启用异步推理模式，减少GPU-CPU同步开销
             results = self.model(
                 frame,
                 conf=min_confidence,  # 使用最低置信度确保所有可能的目标都被检测到
                 verbose=False,
                 imgsz=self.imgsz,  # 使用配置的图像尺寸
+                stream=True,  # 启用流式推理模式，减少内存分配
             )
             infer_time = time.time() - infer_start
 
