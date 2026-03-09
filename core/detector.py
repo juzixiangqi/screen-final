@@ -64,14 +64,13 @@ class DetectionResult:
 class YOLODetector:
     """YOLO检测器"""
 
-    # 类别名称映射（固定）
-    # 注意: 这些类别ID必须与您的自定义训练模型匹配
-    CLASS_NAMES = {
-        0: "person",  # 人员
-        1: "door_open",  # 门（开启状态）
-        2: "warning_light",  # 警示灯（开启状态）
-        3: "squat",  # 违规动作（深蹲）
-        4: "door_out",  # 门出口标识（用于逆向闯入检测）
+    # 默认类别名称（仅用于向后兼容，当未提供配置且无法从模型读取时使用）
+    _DEFAULT_CLASS_NAMES = {
+        0: "person",
+        1: "door_open",
+        2: "warning_light",
+        3: "squat",
+        4: "door_out",
     }
 
     def __init__(
@@ -100,11 +99,13 @@ class YOLODetector:
         self.device = device
         self.enable_performance_logging = enable_performance_logging
 
-        # 解析类别配置
-        self._class_configs = {}
-        self._enabled_classes = set()
+        # 解析类别配置（优先使用传入的配置）
+        self._class_configs: Dict[int, Dict[str, Any]] = {}
+        self._enabled_classes: set = set()
+        self._user_provided_configs = bool(class_configs)
 
         if class_configs:
+            # 使用用户提供的配置
             for config in class_configs:
                 class_id = config["class_id"]
                 self._class_configs[class_id] = {
@@ -114,10 +115,9 @@ class YOLODetector:
                 }
                 if config.get("enabled", True):
                     self._enabled_classes.add(class_id)
-
-        # 如果没有提供类别配置，使用默认的CLASS_NAMES
-        if not self._class_configs:
-            for class_id, name in self.CLASS_NAMES.items():
+        else:
+            # 未提供配置，使用默认类别作为初始值（后续可从模型更新）
+            for class_id, name in self._DEFAULT_CLASS_NAMES.items():
                 self._class_configs[class_id] = {
                     "name": name,
                     "confidence": confidence_threshold,
@@ -143,7 +143,8 @@ class YOLODetector:
         """获取类别名称"""
         if class_id in self._class_configs:
             return self._class_configs[class_id]["name"]
-        return self.CLASS_NAMES.get(class_id, f"class_{class_id}")
+        # 最后后备：使用默认类别名称或动态生成
+        return self._DEFAULT_CLASS_NAMES.get(class_id, f"class_{class_id}")
 
     def get_class_confidence(self, class_id: int) -> float:
         """获取类别的置信度阈值"""
@@ -180,7 +181,24 @@ class YOLODetector:
                 num_classes = len(self.model.names)
                 logger.info(f"模型共有 {num_classes} 个类别")
                 logger.info(f"模型内置类别映射: {model_names}")
-                logger.info(f"系统使用类别映射: {self.CLASS_NAMES}")
+
+                # 如果用户未提供配置，从模型自动读取类别
+                if not self._user_provided_configs and not self._class_configs:
+                    logger.info("未提供类别配置，从模型自动读取类别...")
+                    for class_id, name in model_names.items():
+                        self._class_configs[class_id] = {
+                            "name": name,
+                            "confidence": self.confidence_threshold,
+                            "enabled": True,
+                        }
+                        self._enabled_classes.add(class_id)
+
+                # 显示实际使用的类别映射
+                used_names = {
+                    cid: self._class_configs[cid]["name"]
+                    for cid in self._enabled_classes
+                }
+                logger.info(f"系统使用类别映射: {used_names}")
 
             logger.info("YOLO模型加载成功")
             return True

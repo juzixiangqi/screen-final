@@ -96,9 +96,9 @@ def test_backward_compatibility():
     assert detector.get_class_confidence(0) == 0.6
     assert detector.get_class_confidence(1) == 0.6
 
-    # 所有默认类别都应该启用
+    # 所有默认类别都应该启用（默认有5个类别）
     enabled = detector.get_enabled_classes()
-    assert len(enabled) == len(detector.CLASS_NAMES)
+    assert len(enabled) == 5  # 默认5个类别
 
     print("✓ 向后兼容性正常")
     print(f"  默认启用的类别数: {len(enabled)}")
