@@ -7,6 +7,15 @@ from pydantic import BaseModel, Field, field_validator, model_validator
 from typing import Dict, List, Optional, Any
 
 
+class ClassConfig(BaseModel):
+    """单个类别的配置"""
+
+    class_id: int = Field(description="类别ID")
+    name: str = Field(description="类别名称")
+    confidence: float = Field(default=0.5, description="该类别的置信度阈值")
+    enabled: bool = Field(default=True, description="是否启用该类别")
+
+
 class DetectionArea(BaseModel):
     """检测区域配置"""
 
@@ -94,11 +103,58 @@ class CommonConfig(BaseModel):
     # 设备配置
     force_cpu: bool = Field(default=False, description="强制使用CPU计算(禁用GPU)")
 
-    # 检测参数
-    detection_confidence: float = Field(default=0.5, description="YOLO检测置信度阈值")
+    # 检测参数 - 向后兼容：如果未提供class_configs则使用此值
+    detection_confidence: float = Field(
+        default=0.5, description="YOLO检测全局置信度阈值(向后兼容)"
+    )
+
+    # 新增：按类别配置
+    class_configs: List[ClassConfig] = Field(
+        default_factory=list,
+        description="各类别详细配置(优先级高于detection_confidence)",
+    )
+
     detection_fps: int = Field(
         default=-1, description="检测帧率(-1全速,0不限制,>0指定fps)"
     )
+
+    @field_validator("class_configs")
+    @classmethod
+    def validate_class_configs(cls, v: List[ClassConfig]) -> List[ClassConfig]:
+        """验证类别配置"""
+        if v:
+            # 检查类别ID是否重复
+            class_ids = [c.class_id for c in v]
+            if len(class_ids) != len(set(class_ids)):
+                raise ValueError("类别ID不能重复")
+        return v
+
+    def get_class_confidence(self, class_id: int) -> float:
+        """获取指定类别的置信度阈值"""
+        for config in self.class_configs:
+            if config.class_id == class_id:
+                return config.confidence
+        # 如果没有找到特定配置，返回全局置信度
+        return self.detection_confidence
+
+    def get_class_name(self, class_id: int) -> str:
+        """获取指定类别的名称"""
+        for config in self.class_configs:
+            if config.class_id == class_id:
+                return config.name
+        return f"class_{class_id}"
+
+    def get_enabled_classes(self) -> List[int]:
+        """获取启用的类别ID列表"""
+        if not self.class_configs:
+            return []
+        return [c.class_id for c in self.class_configs if c.enabled]
+
+    def get_class_names_dict(self) -> Dict[int, str]:
+        """获取类别名称字典(兼容旧代码)"""
+        if not self.class_configs:
+            return {}
+        return {c.class_id: c.name for c in self.class_configs if c.enabled}
 
     # CPU优化参数
     yolo_imgsz: int = Field(default=640, description="YOLO输入图像尺寸")
