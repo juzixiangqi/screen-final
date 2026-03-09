@@ -148,6 +148,44 @@ logger.error(f"处理失败: {e}", exc_info=True)
 3. 在`ViolationDetector._init_rules()`中注册
 4. 在`config_multi.json`中添加规则配置
 
+### 配置按类别置信度
+
+YOLO检测支持为每个类别设置不同的置信度阈值：
+
+1. 在 `config_multi.json` 的 `common.class_configs` 中配置每个类别：
+
+```json
+{
+  "common": {
+    "class_configs": [
+      {
+        "class_id": 0,
+        "name": "person",
+        "confidence": 0.7,
+        "enabled": true
+      },
+      {
+        "class_id": 1,
+        "name": "door_open",
+        "confidence": 0.6,
+        "enabled": true
+      }
+    ]
+  }
+}
+```
+
+2. 配置字段说明：
+   - `class_id`: 模型输出的类别ID
+   - `name`: 类别名称（用于显示和日志）
+   - `confidence`: 该类别的置信度阈值（0-1）
+   - `enabled`: 是否启用该类别检测
+
+3. 向后兼容：
+   - 如果不提供 `class_configs`，将使用全局 `detection_confidence`
+   - 如果提供 `class_configs`，优先级高于 `detection_confidence`
+   - 未在 `class_configs` 中定义的类别将被忽略
+
 ### 配置管理
 - 使用Pydantic模型定义配置结构
 - 敏感信息通过环境变量注入
