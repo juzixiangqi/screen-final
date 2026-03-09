@@ -17,8 +17,15 @@ logger = logging.getLogger(__name__)
 class DetectionResult:
     """检测结果数据类"""
 
-    def __init__(self, class_id: int, class_name: str, bbox: Tuple[int, int, int, int],
-                 confidence: float, frame_timestamp: float, track_id: Optional[int] = None):
+    def __init__(
+        self,
+        class_id: int,
+        class_name: str,
+        bbox: Tuple[int, int, int, int],
+        confidence: float,
+        frame_timestamp: float,
+        track_id: Optional[int] = None,
+    ):
         """
         初始化检测结果
 
@@ -36,18 +43,18 @@ class DetectionResult:
         self.confidence = confidence
         self.frame_timestamp = frame_timestamp
         self.track_id = track_id  # 跟踪ID,初始为None,由tracker分配
-    
+
     def to_dict(self) -> Dict[str, Any]:
         """转换为字典"""
         return {
-            'class_id': self.class_id,
-            'class_name': self.class_name,
-            'bbox': self.bbox,
-            'confidence': self.confidence,
-            'frame_timestamp': self.frame_timestamp,
-            'track_id': self.track_id
+            "class_id": self.class_id,
+            "class_name": self.class_name,
+            "bbox": self.bbox,
+            "confidence": self.confidence,
+            "frame_timestamp": self.frame_timestamp,
+            "track_id": self.track_id,
         }
-    
+
     def get_center(self) -> Tuple[int, int]:
         """获取边界框中心点"""
         x1, y1, x2, y2 = self.bbox
@@ -60,31 +67,65 @@ class YOLODetector:
     # 类别名称映射（固定）
     # 注意: 这些类别ID必须与您的自定义训练模型匹配
     CLASS_NAMES = {
-        0: "person",         # 人员
-        1: "door_open",      # 门（开启状态）
+        0: "person",  # 人员
+        1: "door_open",  # 门（开启状态）
         2: "warning_light",  # 警示灯（开启状态）
-        3: "squat",          # 违规动作（深蹲）
-        4: "door_out"        # 门出口标识（用于逆向闯入检测）
+        3: "squat",  # 违规动作（深蹲）
+        4: "door_out",  # 门出口标识（用于逆向闯入检测）
     }
 
-    def __init__(self, model_path: str, confidence_threshold: float = 0.5,
-                 device: Optional[str] = None, imgsz: int = 640,
-                 enable_performance_logging: bool = False):
+    def __init__(
+        self,
+        model_path: str,
+        confidence_threshold: float = 0.5,
+        class_configs: Optional[List[Dict[str, Any]]] = None,
+        device: Optional[str] = None,
+        imgsz: int = 640,
+        enable_performance_logging: bool = False,
+    ):
         """
         初始化YOLO检测器
 
         Args:
-            model_path: YOLO模型文件路径
-            confidence_threshold: 置信度阈值
-            device: 运行设备（'cuda'或'cpu'），None则自动选择
-            imgsz: YOLO输入图像尺寸（降低可提高速度）
+            model_path: 模型文件路径
+            confidence_threshold: 全局置信度阈值(向后兼容)
+            class_configs: 类别配置列表，每个字典包含 class_id, name, confidence, enabled
+            device: 计算设备，None表示自动选择
+            imgsz: 输入图像尺寸
             enable_performance_logging: 是否启用性能日志
         """
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
-        self.model: Optional[YOLO] = None
         self.imgsz = imgsz
+        self.device = device
         self.enable_performance_logging = enable_performance_logging
+
+        # 解析类别配置
+        self._class_configs = {}
+        self._enabled_classes = set()
+
+        if class_configs:
+            for config in class_configs:
+                class_id = config["class_id"]
+                self._class_configs[class_id] = {
+                    "name": config.get("name", f"class_{class_id}"),
+                    "confidence": config.get("confidence", confidence_threshold),
+                    "enabled": config.get("enabled", True),
+                }
+                if config.get("enabled", True):
+                    self._enabled_classes.add(class_id)
+
+        # 如果没有提供类别配置，使用默认的CLASS_NAMES
+        if not self._class_configs:
+            for class_id, name in self.CLASS_NAMES.items():
+                self._class_configs[class_id] = {
+                    "name": name,
+                    "confidence": confidence_threshold,
+                    "enabled": True,
+                }
+                self._enabled_classes.add(class_id)
+
+        self.model: Optional[YOLO] = None
 
         # 性能统计
         self.total_detect_time = 0.0
@@ -92,12 +133,32 @@ class YOLODetector:
 
         # 自动选择设备
         if device is None:
-            self.device = 'cuda' if torch.cuda.is_available() else 'cpu'
+            self.device = "cuda" if torch.cuda.is_available() else "cpu"
         else:
             self.device = device
 
         logger.info(f"使用设备: {self.device}, 图像尺寸: {self.imgsz}")
-    
+
+    def get_class_name(self, class_id: int) -> str:
+        """获取类别名称"""
+        if class_id in self._class_configs:
+            return self._class_configs[class_id]["name"]
+        return self.CLASS_NAMES.get(class_id, f"class_{class_id}")
+
+    def get_class_confidence(self, class_id: int) -> float:
+        """获取类别的置信度阈值"""
+        if class_id in self._class_configs:
+            return self._class_configs[class_id]["confidence"]
+        return self.confidence_threshold
+
+    def get_enabled_classes(self) -> List[int]:
+        """获取启用的类别ID列表"""
+        return list(self._enabled_classes)
+
+    def get_class_names_dict(self) -> Dict[int, str]:
+        """获取类别名称字典(兼容旧代码)"""
+        return {cid: self.get_class_name(cid) for cid in self._enabled_classes}
+
     def load_model(self) -> bool:
         """
         加载YOLO模型
@@ -110,11 +171,11 @@ class YOLODetector:
             self.model = YOLO(self.model_path)
 
             # 移动模型到指定设备
-            if self.device == 'cuda':
-                self.model.to('cuda')
+            if self.device == "cuda":
+                self.model.to("cuda")
 
             # 输出模型类别信息（调试用）
-            if hasattr(self.model, 'names') and self.model.names:
+            if hasattr(self.model, "names") and self.model.names:
                 model_names = dict(self.model.names)
                 num_classes = len(self.model.names)
                 logger.info(f"模型共有 {num_classes} 个类别")
@@ -127,9 +188,13 @@ class YOLODetector:
         except Exception as e:
             logger.error(f"加载YOLO模型失败: {e}", exc_info=True)
             return False
-    
-    def detect(self, frame: np.ndarray, detection_area: Optional[Tuple[int, int, int, int]] = None,
-               timestamp: float = 0.0) -> List[DetectionResult]:
+
+    def detect(
+        self,
+        frame: np.ndarray,
+        detection_area: Optional[Tuple[int, int, int, int]] = None,
+        timestamp: float = 0.0,
+    ) -> List[DetectionResult]:
         """
         对视频帧进行目标检测
 
@@ -152,20 +217,31 @@ class YOLODetector:
             roi_offset_x, roi_offset_y = 0, 0
             if detection_area is not None:
                 x1, y1, x2, y2 = detection_area
-                logger.debug(f"[检测区域] 裁剪前帧大小: {frame.shape}, 检测区域: ({x1},{y1}) -> ({x2},{y2})")
+                logger.debug(
+                    f"[检测区域] 裁剪前帧大小: {frame.shape}, 检测区域: ({x1},{y1}) -> ({x2},{y2})"
+                )
                 frame = frame[y1:y2, x1:x2]
                 roi_offset_x, roi_offset_y = x1, y1
-                logger.debug(f"[检测区域] 裁剪后帧大小: {frame.shape}, 偏移量: ({roi_offset_x},{roi_offset_y})")
+                logger.debug(
+                    f"[检测区域] 裁剪后帧大小: {frame.shape}, 偏移量: ({roi_offset_x},{roi_offset_y})"
+                )
 
             # 进行检测 - 使用配置的图像尺寸
             infer_start = time.time()
+            # 使用最低置信度进行YOLO推理，然后在后处理中按类别过滤
+            min_confidence = (
+                min(config["confidence"] for config in self._class_configs.values())
+                if self._class_configs
+                else self.confidence_threshold
+            )
+
             # 注意: 不传递device参数,让模型使用已经加载的设备
             # 传递device可能会覆盖模型已设置的cuda设备
             results = self.model(
                 frame,
-                conf=self.confidence_threshold,
+                conf=min_confidence,  # 使用最低置信度确保所有可能的目标都被检测到
                 verbose=False,
-                imgsz=self.imgsz  # 使用配置的图像尺寸
+                imgsz=self.imgsz,  # 使用配置的图像尺寸
             )
             infer_time = time.time() - infer_start
 
@@ -201,16 +277,30 @@ class YOLODetector:
 
                     class_id = int(cls_all[i])
                     confidence = float(conf_all[i])
-                    class_name = self.CLASS_NAMES.get(class_id, f"unknown_{class_id}")
 
-                    logger.debug(f"[YOLO检测] 目标{i}: class_id={class_id}, class_name={class_name}, confidence={confidence:.2f}, bbox=({x1},{y1},{x2},{y2})")
+                    # 检查类别是否启用
+                    if class_id not in self._enabled_classes:
+                        continue
+
+                    # 获取该类别的置信度阈值
+                    class_threshold = self.get_class_confidence(class_id)
+
+                    # 按类别置信度过滤
+                    if confidence < class_threshold:
+                        continue
+
+                    class_name = self.get_class_name(class_id)
+
+                    logger.debug(
+                        f"[YOLO检测] 目标{i}: class_id={class_id}, class_name={class_name}, confidence={confidence:.2f}, threshold={class_threshold:.2f}, bbox=({x1},{y1},{x2},{y2})"
+                    )
 
                     detection = DetectionResult(
                         class_id=class_id,
                         class_name=class_name,
                         bbox=(x1, y1, x2, y2),
                         confidence=confidence,
-                        frame_timestamp=timestamp
+                        frame_timestamp=timestamp,
                     )
                     detections.append(detection)
 
@@ -228,69 +318,78 @@ class YOLODetector:
 
             # 调试日志：每10次检测输出一次详细信息
             if self.detect_count % 10 == 0:
-                logger.info(f"[YOLO统计] 第{self.detect_count}次检测: 原始{raw_detections_count}个, 有效{len(detections)}个, "
-                           f"类别分布={class_counts}, 耗时={total_time*1000:.1f}ms")
+                logger.info(
+                    f"[YOLO统计] 第{self.detect_count}次检测: 原始{raw_detections_count}个, 有效{len(detections)}个, "
+                    f"类别分布={class_counts}, 耗时={total_time * 1000:.1f}ms"
+                )
 
             # 性能日志
             if self.enable_performance_logging:
                 avg_time = self.total_detect_time / self.detect_count
-                logger.info(f"[PERF] YOLO检测: 推理={infer_time*1000:.1f}ms, 解析={parse_time*1000:.1f}ms, "
-                           f"总计={total_time*1000:.1f}ms, 平均={avg_time*1000:.1f}ms, 检测到{len(detections)}个目标")
+                logger.info(
+                    f"[PERF] YOLO检测: 推理={infer_time * 1000:.1f}ms, 解析={parse_time * 1000:.1f}ms, "
+                    f"总计={total_time * 1000:.1f}ms, 平均={avg_time * 1000:.1f}ms, 检测到{len(detections)}个目标"
+                )
 
             return detections
 
         except Exception as e:
             logger.error(f"检测失败: {e}")
             import traceback
+
             traceback.print_exc()
             return []
-    
-    def filter_by_class(self, detections: List[DetectionResult], 
-                       class_name: str) -> List[DetectionResult]:
+
+    def filter_by_class(
+        self, detections: List[DetectionResult], class_name: str
+    ) -> List[DetectionResult]:
         """
         按类别过滤检测结果
-        
+
         Args:
             detections: 检测结果列表
             class_name: 类别名称
-            
+
         Returns:
             过滤后的检测结果列表
         """
         return [d for d in detections if d.class_name == class_name]
-    
-    def filter_by_area(self, detections: List[DetectionResult], 
-                      area: Tuple[int, int, int, int]) -> List[DetectionResult]:
+
+    def filter_by_area(
+        self, detections: List[DetectionResult], area: Tuple[int, int, int, int]
+    ) -> List[DetectionResult]:
         """
         按区域过滤检测结果（检测框与区域有交集）
-        
+
         Args:
             detections: 检测结果列表
             area: 区域坐标(x1, y1, x2, y2)
-            
+
         Returns:
             过滤后的检测结果列表
         """
         ax1, ay1, ax2, ay2 = area
         filtered = []
-        
+
         for detection in detections:
             bx1, by1, bx2, by2 = detection.bbox
-            
+
             # 检查是否有交集
             if not (bx2 < ax1 or bx1 > ax2 or by2 < ay1 or by1 > ay2):
                 filtered.append(detection)
-        
+
         return filtered
-    
-    def is_point_in_bbox(self, point: Tuple[int, int], bbox: Tuple[int, int, int, int]) -> bool:
+
+    def is_point_in_bbox(
+        self, point: Tuple[int, int], bbox: Tuple[int, int, int, int]
+    ) -> bool:
         """
         判断点是否在边界框内
-        
+
         Args:
             point: 点坐标(x, y)
             bbox: 边界框(x1, y1, x2, y2)
-            
+
         Returns:
             是否在边界框内
         """
