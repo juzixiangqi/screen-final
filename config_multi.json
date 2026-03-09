@@ -3,6 +3,38 @@
     "model_path": "models/yolov8s.pt",
     "force_cpu": false,
     "detection_confidence": 0.5,
+    "class_configs": [
+      {
+        "class_id": 0,
+        "name": "person",
+        "confidence": 0.7,
+        "enabled": true
+      },
+      {
+        "class_id": 1,
+        "name": "door_open",
+        "confidence": 0.6,
+        "enabled": true
+      },
+      {
+        "class_id": 2,
+        "name": "warning_light",
+        "confidence": 0.8,
+        "enabled": true
+      },
+      {
+        "class_id": 3,
+        "name": "squat",
+        "confidence": 0.75,
+        "enabled": true
+      },
+      {
+        "class_id": 4,
+        "name": "door_out",
+        "confidence": 0.6,
+        "enabled": true
+      }
+    ],
     "detection_fps": -1,
     "yolo_imgsz": 640,
     "enable_performance_logging": false,
