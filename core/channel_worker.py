@@ -173,12 +173,37 @@ class ChannelWorker(multiprocessing.Process):
 
             # 2. 初始化YOLO检测器
             logger.info(f"[2/7] 初始化YOLO检测器...")
+
+            # 准备类别配置
+            class_configs = None
+            if self.common_config.class_configs:
+                class_configs = [
+                    {
+                        "class_id": c.class_id,
+                        "name": c.name,
+                        "confidence": c.confidence,
+                        "enabled": c.enabled,
+                    }
+                    for c in self.common_config.class_configs
+                ]
+
             self.detector = YOLODetector(
                 model_path=self.common_config.model_path,
                 confidence_threshold=self.common_config.detection_confidence,
+                class_configs=class_configs,
                 imgsz=self.common_config.yolo_imgsz,
+                enable_performance_logging=self.common_config.enable_performance_logging,
             )
             self.detector.load_model()
+
+            # 记录类别信息
+            if self.common_config.enable_performance_logging:
+                class_names = self.detector.get_class_names_dict()
+                logger.info(f"检测器已加载，支持 {len(class_names)} 个类别:")
+                for cid, name in sorted(class_names.items()):
+                    conf = self.detector.get_class_confidence(cid)
+                    logger.info(f"  [{cid}] {name}: 置信度阈值={conf}")
+
             logger.info(f"✅ YOLO检测器已初始化")
 
             # 3. 初始化跟踪器
