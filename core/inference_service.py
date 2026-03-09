@@ -65,6 +65,7 @@ class InferenceService(multiprocessing.Process):
         self,
         model_path: str,
         confidence_threshold: float = 0.5,
+        class_configs: Optional[List[Dict[str, Any]]] = None,
         imgsz: int = 640,
         batch_size: int = 4,
         max_queue_size: int = 100,
@@ -75,7 +76,8 @@ class InferenceService(multiprocessing.Process):
 
         Args:
             model_path: YOLO模型路径
-            confidence_threshold: 置信度阈值
+            confidence_threshold: 全局置信度阈值
+            class_configs: 类别配置列表
             imgsz: 输入图像尺寸
             batch_size: 批处理大小
             max_queue_size: 请求队列最大长度
@@ -85,6 +87,7 @@ class InferenceService(multiprocessing.Process):
 
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
+        self.class_configs = class_configs
         self.imgsz = imgsz
         self.batch_size = batch_size
         self.inference_fps = inference_fps
@@ -157,10 +160,13 @@ class InferenceService(multiprocessing.Process):
         """初始化YOLO检测器"""
         try:
             logger.info("加载YOLO模型...")
+            # 初始化检测器，传递类别配置
             self.detector = YOLODetector(
                 model_path=self.model_path,
                 confidence_threshold=self.confidence_threshold,
+                class_configs=self.class_configs,
                 imgsz=self.imgsz,
+                enable_performance_logging=False,  # 中央服务不记录详细性能日志
             )
 
             if not self.detector.load_model():
