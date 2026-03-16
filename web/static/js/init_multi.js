@@ -11,13 +11,107 @@ let startX, startY;
 let currentImage = null;
 let currentAnnotationType = 'detection_area'; // 当前标注类型: detection_area 或 door_area
 let currentDoorIndex = -1; // 当前正在标注的门索引
+let classConfigs = []; // 类别配置列表
+
+// 默认类别配置
+const DEFAULT_CLASS_CONFIGS = [
+    { class_id: 0, name: 'person', confidence: 0.5, enabled: true },
+    { class_id: 1, name: 'door_open', confidence: 0.5, enabled: true },
+    { class_id: 2, name: 'door_closed', confidence: 0.5, enabled: true },
+    { class_id: 3, name: 'warning_light', confidence: 0.5, enabled: true },
+    { class_id: 4, name: 'bottle', confidence: 0.5, enabled: false },
+    { class_id: 5, name: 'safety_vest', confidence: 0.5, enabled: false }
+];
 
 // 初始化
 document.addEventListener('DOMContentLoaded', function() {
     initializeChannels();
+    initializeClassConfigs();
     renderChannels();
+    renderClassConfigs();
     updateStepIndicators();
 });
+
+// 初始化类别配置
+function initializeClassConfigs() {
+    classConfigs = JSON.parse(JSON.stringify(DEFAULT_CLASS_CONFIGS));
+}
+
+// 渲染类别配置UI
+function renderClassConfigs() {
+    const container = document.getElementById('class-configs-container');
+    if (!container) return;
+    
+    container.innerHTML = '';
+    
+    classConfigs.forEach((config, index) => {
+        const item = document.createElement('div');
+        item.className = `class-config-item ${!config.enabled ? 'disabled' : ''}`;
+        item.innerHTML = `
+            <div class="form-group">
+                <label>类别ID</label>
+                <input type="number" value="${config.class_id}" min="0" 
+                       onchange="updateClassConfig(${index}, 'class_id', this.value)">
+            </div>
+            <div class="form-group">
+                <label>类别名称</label>
+                <input type="text" value="${config.name}" 
+                       onchange="updateClassConfig(${index}, 'name', this.value)">
+            </div>
+            <div class="form-group">
+                <label>置信度阈值</label>
+                <input type="number" value="${config.confidence}" min="0.1" max="1.0" step="0.05"
+                       onchange="updateClassConfig(${index}, 'confidence', this.value)">
+            </div>
+            <div class="form-group">
+                <label>启用检测</label>
+                <input type="checkbox" ${config.enabled ? 'checked' : ''} style="width: auto;"
+                       onchange="toggleClassConfig(${index}, this.checked)">
+            </div>
+            <button class="delete-btn" onclick="removeClassConfig(${index})">删除</button>
+        `;
+        container.appendChild(item);
+    });
+}
+
+// 更新类别配置
+function updateClassConfig(index, field, value) {
+    if (field === 'class_id') {
+        classConfigs[index][field] = parseInt(value);
+    } else if (field === 'confidence') {
+        classConfigs[index][field] = parseFloat(value);
+    } else {
+        classConfigs[index][field] = value;
+    }
+}
+
+// 切换类别启用状态
+function toggleClassConfig(index, enabled) {
+    classConfigs[index].enabled = enabled;
+    renderClassConfigs();
+}
+
+// 添加新类别配置
+function addClassConfig() {
+    const newId = classConfigs.length > 0 ? Math.max(...classConfigs.map(c => c.class_id)) + 1 : 0;
+    classConfigs.push({
+        class_id: newId,
+        name: `class_${newId}`,
+        confidence: 0.5,
+        enabled: true
+    });
+    renderClassConfigs();
+}
+
+// 删除类别配置
+function removeClassConfig(index) {
+    if (classConfigs.length <= 1) {
+        alert('至少需要保留一个类别配置');
+        return;
+    }
+    classConfigs.splice(index, 1);
+    renderClassConfigs();
+}
 
 // 初始化默认通道(8个)
 function initializeChannels() {
@@ -682,11 +776,16 @@ function confirmAnnotation() {
 function generateSummary() {
     // 公共配置
     const commonTable = document.getElementById('common-config-table');
+    const enabledClasses = classConfigs.filter(c => c.enabled);
+    const classConfigsSummary = enabledClasses.map(c => 
+        `${c.name}(ID:${c.class_id}, 置信度:${c.confidence})`
+    ).join('<br>');
+    
     commonTable.innerHTML = `
         <tr><td>AI智能分析</td><td>${document.getElementById('enable-ai-analysis').checked ? '启用' : '禁用'}</td></tr>
         <tr><td>AI分析帧数</td><td>${document.getElementById('ai-analysis-frames').value}帧</td></tr>
         <tr><td>模型路径</td><td>${document.getElementById('model-path').value}</td></tr>
-        <tr><td>检测置信度</td><td>${document.getElementById('detection-confidence').value}</td></tr>
+        <tr><td>检测类别配置</td><td>${classConfigsSummary || '未配置'}</td></tr>
         <tr><td>图像尺寸</td><td>${document.getElementById('yolo-imgsz').value}</td></tr>
         <tr><td>强制CPU</td><td>${document.getElementById('force-cpu').checked ? '是' : '否'}</td></tr>
     `;
@@ -781,12 +880,19 @@ async function saveConfiguration() {
         }
     }
 
+    // 验证至少有一个启用的类别
+    const enabledClassConfigs = classConfigs.filter(c => c.enabled);
+    if (enabledClassConfigs.length === 0) {
+        alert('请至少启用一个检测类别');
+        return;
+    }
+
     // 构建配置对象
     const config = {
         common: {
             model_path: document.getElementById('model-path').value,
             force_cpu: document.getElementById('force-cpu').checked,
-            detection_confidence: parseFloat(document.getElementById('detection-confidence').value),
+            class_configs: classConfigs,
             detection_fps: -1,
             yolo_imgsz: parseInt(document.getElementById('yolo-imgsz').value),
             enable_performance_logging: false,

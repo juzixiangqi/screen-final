@@ -222,6 +222,42 @@
             border-bottom: 1px solid #d9d9d9;
             padding-bottom: 10px;
         }
+        .class-config-item {
+            background: white;
+            border: 1px solid #d9d9d9;
+            border-radius: 6px;
+            padding: 15px;
+            margin: 10px 0;
+            display: grid;
+            grid-template-columns: 80px 1fr 120px 100px 40px;
+            gap: 15px;
+            align-items: center;
+        }
+        .class-config-item.disabled {
+            opacity: 0.6;
+            background: #f5f5f5;
+        }
+        .class-config-item .form-group {
+            margin: 0;
+        }
+        .class-config-item label {
+            font-size: 12px;
+            margin-bottom: 3px;
+            color: #666;
+        }
+        .class-config-item input[type="text"],
+        .class-config-item input[type="number"] {
+            padding: 6px;
+            font-size: 13px;
+        }
+        .class-config-item .delete-btn {
+            background: #ff4d4f;
+            padding: 6px 10px;
+            font-size: 12px;
+        }
+        .class-config-item .delete-btn:hover {
+            background: #ff7875;
+        }
         .tabs {
             display: flex;
             border-bottom: 2px solid #d9d9d9;
@@ -337,14 +373,10 @@
             <!-- 模型和检测配置 -->
             <div class="config-section">
                 <h4>🤖 模型和检测参数</h4>
-                <div class="grid-3">
+                <div class="grid-2">
                     <div class="form-group">
                         <label>YOLO模型路径:</label>
                         <input type="text" id="model-path" value="models/yolov8s.pt">
-                    </div>
-                    <div class="form-group">
-                        <label>检测置信度:</label>
-                        <input type="number" id="detection-confidence" value="0.5" min="0.1" max="1.0" step="0.1">
                     </div>
                     <div class="form-group">
                         <label>输入图像尺寸:</label>
@@ -362,6 +394,18 @@
                         强制使用CPU (禁用GPU)
                     </label>
                 </div>
+            </div>
+
+            <!-- 类别检测配置 -->
+            <div class="config-section">
+                <h4>🎯 类别检测配置</h4>
+                <div class="instruction">
+                    💡 为每个YOLO检测类别配置独立的置信度阈值。系统只会检测启用的类别。
+                </div>
+                <div id="class-configs-container">
+                    <!-- 类别配置项将动态生成 -->
+                </div>
+                <button onclick="addClassConfig()" style="margin-top: 10px;">➕ 添加类别配置</button>
             </div>
 
             <!-- 违规规则配置 -->
