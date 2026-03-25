@@ -313,6 +313,102 @@
             background-color: #ff4d4f;
             color: white;
         }
+
+        /* 类别配置面板样式 */
+        .class-config-controls {
+            margin-bottom: 15px;
+            display: flex;
+            gap: 10px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .class-config-batch-controls {
+            margin-bottom: 15px;
+            padding: 10px;
+            background: #f5f5f5;
+            border-radius: 4px;
+            display: flex;
+            gap: 15px;
+            align-items: center;
+            flex-wrap: wrap;
+        }
+
+        .class-config-table {
+            width: 100%;
+            border-collapse: collapse;
+            margin-top: 10px;
+        }
+
+        .class-config-table th,
+        .class-config-table td {
+            padding: 10px;
+            text-align: left;
+            border-bottom: 1px solid #d9d9d9;
+        }
+
+        .class-config-table th {
+            background: #f5f5f5;
+            font-weight: bold;
+        }
+
+        .class-config-table tr.disabled {
+            opacity: 0.5;
+            background: #f9f9f9;
+        }
+
+        .class-config-table tr:hover {
+            background: #f0f0f0;
+        }
+
+        .confidence-input {
+            width: 80px;
+            padding: 5px;
+        }
+
+        .no-classes-message {
+            text-align: center;
+            padding: 30px;
+            color: #666;
+            background: #f9f9f9;
+            border-radius: 4px;
+            margin: 10px 0;
+        }
+
+        .no-classes-message p {
+            margin: 5px 0;
+        }
+
+        .success-message {
+            color: #52c41a;
+            margin-left: 10px;
+            font-weight: bold;
+        }
+
+        .error-message {
+            color: #ff4d4f;
+            margin-left: 10px;
+            font-weight: bold;
+        }
+
+        .loading-message {
+            color: #1890ff;
+            margin-left: 10px;
+            font-weight: bold;
+        }
+
+        .btn-small {
+            padding: 5px 12px;
+            font-size: 12px;
+        }
+
+        .btn-secondary {
+            background-color: #52c41a;
+        }
+
+        .btn-secondary:hover {
+            background-color: #73d13d;
+        }
     </style>
 </head>
 <body>
@@ -376,7 +472,9 @@
                 <div class="grid-2">
                     <div class="form-group">
                         <label>YOLO模型路径:</label>
-                        <input type="text" id="model-path" value="models/yolov8s.pt">
+                        <select id="model-select" onchange="onModelChange()">
+                            <option value="models/yolov8s.pt" selected>models/yolov8s.pt</option>
+                        </select>
                     </div>
                     <div class="form-group">
                         <label>输入图像尺寸:</label>
@@ -402,10 +500,32 @@
                 <div class="instruction">
                     💡 为每个YOLO检测类别配置独立的置信度阈值。系统只会检测启用的类别。
                 </div>
-                <div id="class-configs-container">
+
+                <div class="class-config-controls">
+                    <button type="button" class="btn btn-primary" onclick="loadClassesFromModel()">
+                        🔄 从模型加载类别
+                    </button>
+                    <button type="button" class="btn btn-secondary" onclick="addClassConfig()">
+                        ➕ 手动添加类别
+                    </button>
+                    <span id="class-load-message"></span>
+                </div>
+
+                <div class="class-config-batch-controls">
+                    <button type="button" class="btn btn-small" onclick="selectAllClasses()">全选</button>
+                    <button type="button" class="btn btn-small" onclick="deselectAllClasses()">全不选</button>
+                    <label style="display: inline-flex; align-items: center; gap: 8px;">
+                        默认置信度:
+                        <input type="number" id="default-confidence" value="0.2"
+                               min="0.01" max="1.0" step="0.05" class="confidence-input"
+                               style="width: 80px;">
+                        <button type="button" class="btn btn-small" onclick="setAllClassConfidences()">应用到全部</button>
+                    </label>
+                </div>
+
+                <div id="class-configs-container" class="class-configs-container">
                     <!-- 类别配置项将动态生成 -->
                 </div>
-                <button onclick="addClassConfig()" style="margin-top: 10px;">➕ 添加类别配置</button>
             </div>
 
             <!-- 违规规则配置 -->
