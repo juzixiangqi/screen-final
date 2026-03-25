@@ -67,8 +67,9 @@ class YOLODetector:
     def __init__(
         self,
         model_path: str,
-        class_configs: List[Dict[str, Any]],
+        class_configs: Optional[List[Dict[str, Any]]] = None,
         confidence_threshold: float = 0.5,
+        default_class_confidence: float = 0.2,
         device: Optional[str] = None,
         imgsz: int = 640,
         enable_performance_logging: bool = False,
@@ -78,36 +79,19 @@ class YOLODetector:
 
         Args:
             model_path: 模型文件路径
-            class_configs: 类别配置列表，每个字典包含 class_id, name, confidence, enabled
+            class_configs: 类别配置列表（可选，为空时自动从模型读取）
             confidence_threshold: 全局置信度阈值
+            default_class_confidence: 默认类别置信度（自动识别时使用）
             device: 计算设备，None表示自动选择
             imgsz: 输入图像尺寸
             enable_performance_logging: 是否启用性能日志
         """
-        if not class_configs:
-            raise ValueError("必须提供 class_configs 类别配置")
-
         self.model_path = model_path
         self.confidence_threshold = confidence_threshold
+        self.default_class_confidence = default_class_confidence
         self.imgsz = imgsz
         self.device = device
         self.enable_performance_logging = enable_performance_logging
-
-        # 解析类别配置
-        self._class_configs: Dict[int, Dict[str, Any]] = {}
-        self._enabled_classes: set = set()
-
-        for config in class_configs:
-            class_id = config["class_id"]
-            self._class_configs[class_id] = {
-                "name": config.get("name", f"class_{class_id}"),
-                "confidence": config.get("confidence", confidence_threshold),
-                "enabled": config.get("enabled", True),
-            }
-            if config.get("enabled", True):
-                self._enabled_classes.add(class_id)
-
-        self.model: Optional[YOLO] = None
 
         # 性能统计
         self.total_detect_time = 0.0
@@ -120,6 +104,67 @@ class YOLODetector:
             self.device = device
 
         logger.info(f"使用设备: {self.device}, 图像尺寸: {self.imgsz}")
+
+        # 先加载模型以获取类别信息
+        self.model: Optional[YOLO] = None
+        if not self.load_model():
+            raise RuntimeError(f"无法加载模型: {model_path}")
+
+        # 解析类别配置
+        self._class_configs: Dict[int, Dict[str, Any]] = {}
+        self._enabled_classes: set = set()
+
+        if class_configs:
+            # 使用用户提供的配置
+            self._parse_user_class_configs(class_configs)
+            logger.info(f"使用用户提供的类别配置，共 {len(class_configs)} 个类别")
+        else:
+            # 自动从模型读取类别
+            self._auto_detect_class_configs()
+            logger.info(f"自动从模型读取类别配置，共 {len(self._class_configs)} 个类别")
+
+    def _parse_user_class_configs(self, class_configs: List[Dict[str, Any]]) -> None:
+        """
+        解析用户提供的类别配置
+
+        Args:
+            class_configs: 用户提供的类别配置列表
+        """
+        for config in class_configs:
+            class_id = config["class_id"]
+            self._class_configs[class_id] = {
+                "name": config.get("name", f"class_{class_id}"),
+                "confidence": config.get("confidence", self.confidence_threshold),
+                "enabled": config.get("enabled", True),
+            }
+            if config.get("enabled", True):
+                self._enabled_classes.add(class_id)
+
+    def _auto_detect_class_configs(self) -> None:
+        """
+        自动从YOLO模型读取类别配置
+        为每个类别生成默认配置（默认启用，置信度0.2）
+        """
+        if not self.model or not hasattr(self.model, "names"):
+            logger.warning("模型未加载或没有names属性，无法自动识别类别")
+            return
+
+        model_names = dict(self.model.names)
+        logger.info(f"从模型读取到 {len(model_names)} 个类别")
+
+        for class_id, name in model_names.items():
+            self._class_configs[class_id] = {
+                "name": name,
+                "confidence": self.default_class_confidence,
+                "enabled": True,  # 默认全部启用
+            }
+            self._enabled_classes.add(class_id)
+
+        # 显示识别的类别
+        enabled_names = {
+            cid: self._class_configs[cid]["name"] for cid in self._enabled_classes
+        }
+        logger.info(f"自动识别的类别: {enabled_names}")
 
     def get_class_name(self, class_id: int) -> str:
         """获取类别名称"""
@@ -162,13 +207,6 @@ class YOLODetector:
                 num_classes = len(self.model.names)
                 logger.info(f"模型共有 {num_classes} 个类别")
                 logger.info(f"模型内置类别映射: {model_names}")
-
-                # 显示实际使用的类别映射
-                used_names = {
-                    cid: self._class_configs[cid]["name"]
-                    for cid in self._enabled_classes
-                }
-                logger.info(f"系统使用类别映射: {used_names}")
 
             logger.info("YOLO模型加载成功")
             return True
@@ -386,3 +424,41 @@ class YOLODetector:
         px, py = point
         x1, y1, x2, y2 = bbox
         return x1 <= px <= x2 and y1 <= py <= y2
+
+    @staticmethod
+    def get_model_classes(model_path: str) -> List[Dict[str, Any]]:
+        """
+        静态方法：获取YOLO模型的类别信息（无需实例化检测器）
+
+        Args:
+            model_path: 模型文件路径
+
+        Returns:
+            类别列表，每个类别包含class_id, name
+        """
+        try:
+            # 临时加载模型
+            model = YOLO(model_path)
+
+            if not hasattr(model, "names"):
+                return []
+
+            classes = []
+            for class_id, name in model.names.items():
+                classes.append(
+                    {
+                        "class_id": class_id,
+                        "name": name,
+                    }
+                )
+
+            # 释放模型
+            del model
+            if torch.cuda.is_available():
+                torch.cuda.empty_cache()
+
+            return classes
+
+        except Exception as e:
+            logger.error(f"获取模型类别失败: {e}")
+            return []
