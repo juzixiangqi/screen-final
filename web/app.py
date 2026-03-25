@@ -35,6 +35,7 @@ from web.init_handler import InitHandler
 
 # 使用多进程架构替代线程池模式
 from core.multi_process_manager import MultiProcessManager
+from core.detector import YOLODetector
 
 
 # 初始化日志系统
@@ -626,6 +627,77 @@ async def get_violation_video(filename: str, request: Request):
 
         traceback.print_exc()
         return JSONResponse({"success": False, "message": str(e)}, status_code=500)
+
+
+# === 模型相关API ===
+
+
+@app.get("/api/model/classes")
+async def get_model_classes(model_path: Optional[str] = Query(default=None)):
+    """
+    获取YOLO模型的类别信息
+
+    用于初始化页面加载模型类别
+
+    Args:
+        model_path: 模型路径（可选，默认使用配置中的路径）
+
+    Returns:
+        类别列表和模型信息
+    """
+    try:
+        # 确定模型路径
+        if not model_path:
+            # 从配置中获取
+            if multi_channel_config_manager.config_exists():
+                config = multi_channel_config_manager.load_config()
+                model_path = config.common.model_path
+            else:
+                return {
+                    "success": False,
+                    "error": "NO_MODEL_PATH",
+                    "message": "未提供模型路径且配置不存在",
+                }
+
+        # 检查模型文件是否存在
+        if not os.path.exists(model_path):
+            # 尝试相对路径
+            project_root = Path(__file__).parent.parent
+            alt_path = project_root / model_path
+            if alt_path.exists():
+                model_path = str(alt_path)
+            else:
+                return {
+                    "success": False,
+                    "error": "MODEL_NOT_FOUND",
+                    "message": f"模型文件不存在: {model_path}",
+                }
+
+        # 获取模型类别
+        classes = YOLODetector.get_model_classes(model_path)
+
+        if not classes:
+            return {
+                "success": False,
+                "error": "NO_CLASSES",
+                "message": "无法从模型读取类别信息",
+            }
+
+        # 添加默认配置
+        default_confidence = 0.2
+        for cls in classes:
+            cls["confidence"] = default_confidence
+            cls["enabled"] = True
+
+        return {
+            "success": True,
+            "classes": classes,
+            "model_info": {"path": model_path, "total_classes": len(classes)},
+        }
+
+    except Exception as e:
+        logger.error(f"获取模型类别失败: {e}", exc_info=True)
+        return {"success": False, "error": "INTERNAL_ERROR", "message": str(e)}
 
 
 # === 配置相关API ===
