@@ -150,13 +150,34 @@ logger.error(f"处理失败: {e}", exc_info=True)
 
 ### 配置按类别置信度
 
-YOLO检测支持为每个类别设置不同的置信度阈值：
+YOLO检测支持为每个类别设置不同的置信度阈值，提供两种配置模式：
 
-1. 在 `config_multi.json` 的 `common.class_configs` 中配置每个类别：
+#### 模式1：自动识别（推荐）
+
+系统启动时自动从YOLO模型读取所有类别信息，无需手动配置：
 
 ```json
 {
   "common": {
+    "default_class_confidence": 0.2,
+    "class_configs": []
+  }
+}
+```
+
+- 不配置或空配置 `class_configs`，系统自动从模型读取类别
+- 所有类别默认启用（`enabled: true`）
+- 使用 `default_class_confidence` 作为默认置信度（默认0.2）
+- **零配置启动**：新用户无需手动配置即可运行系统
+
+#### 模式2：手动配置（精细控制）
+
+为每个类别独立配置参数：
+
+```json
+{
+  "common": {
+    "default_class_confidence": 0.2,
     "class_configs": [
       {
         "class_id": 0,
@@ -175,16 +196,48 @@ YOLO检测支持为每个类别设置不同的置信度阈值：
 }
 ```
 
-2. 配置字段说明：
-   - `class_id`: 模型输出的类别ID
-   - `name`: 类别名称（用于显示和日志）
-   - `confidence`: 该类别的置信度阈值（0-1）
-   - `enabled`: 是否启用该类别检测
+#### 配置字段说明
 
-3. 向后兼容：
-   - 如果不提供 `class_configs`，将使用全局 `detection_confidence`
-   - 如果提供 `class_configs`，优先级高于 `detection_confidence`
-   - 未在 `class_configs` 中定义的类别将被忽略
+- `default_class_confidence`: 默认类别置信度阈值（0-1），自动识别时使用，默认0.2
+- `class_id`: 模型输出的类别ID
+- `name`: 类别名称（用于显示和日志）
+- `confidence`: 该类别的置信度阈值（0-1）
+- `enabled`: 是否启用该类别检测
+
+#### 前端可视化配置
+
+初始化页面（`/init`）提供类别配置面板：
+1. 点击"从模型加载类别"自动读取YOLO模型的所有类别
+2. 表格形式展示所有类别，支持启用/禁用切换
+3. 可单独调整每个类别的置信度阈值
+4. 支持批量操作：全选、全不选、设置默认置信度
+
+#### 向后兼容
+
+- **现有配置**：继续使用，完全兼容，不受任何影响
+- **混合模式**：如 `class_configs` 已存在，完全忽略自动识别逻辑
+- **API兼容**：所有现有API保持不变，新增API是可选功能
+
+#### API接口
+
+新增接口用于获取模型类别信息：
+
+```
+GET /api/model/classes?model_path=models/yolov8s.pt
+
+Response:
+{
+  "success": true,
+  "classes": [
+    {"class_id": 0, "name": "person", "confidence": 0.2, "enabled": true},
+    ...
+  ],
+  "model_info": {
+    "path": "models/yolov8s.pt",
+    "total_classes": 80
+  }
+}
+```
 
 ### 配置管理
 - 使用Pydantic模型定义配置结构
