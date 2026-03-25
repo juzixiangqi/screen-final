@@ -13,15 +13,8 @@ let currentAnnotationType = 'detection_area'; // 当前标注类型: detection_a
 let currentDoorIndex = -1; // 当前正在标注的门索引
 let classConfigs = []; // 类别配置列表
 
-// 默认类别配置
-const DEFAULT_CLASS_CONFIGS = [
-    { class_id: 0, name: 'person', confidence: 0.5, enabled: true },
-    { class_id: 1, name: 'door_open', confidence: 0.5, enabled: true },
-    { class_id: 2, name: 'door_closed', confidence: 0.5, enabled: true },
-    { class_id: 3, name: 'warning_light', confidence: 0.5, enabled: true },
-    { class_id: 4, name: 'bottle', confidence: 0.5, enabled: false },
-    { class_id: 5, name: 'safety_vest', confidence: 0.5, enabled: false }
-];
+// 默认类别配置（现在为空，从模型加载）
+const DEFAULT_CLASS_CONFIGS = [];
 
 // 初始化
 document.addEventListener('DOMContentLoaded', function() {
@@ -34,44 +27,138 @@ document.addEventListener('DOMContentLoaded', function() {
 
 // 初始化类别配置
 function initializeClassConfigs() {
-    classConfigs = JSON.parse(JSON.stringify(DEFAULT_CLASS_CONFIGS));
+    // 不再使用硬编码默认值，而是从模型加载
+    classConfigs = [];
+}
+
+// 从模型加载类别配置
+async function loadClassesFromModel() {
+    // 获取模型路径，优先从选择框获取
+    let modelPath = '';
+    const modelSelect = document.getElementById('model-select');
+    if (modelSelect && modelSelect.value) {
+        modelPath = modelSelect.value;
+    }
+
+    if (!modelPath) {
+        alert('请先选择模型文件');
+        return;
+    }
+
+    // 显示加载状态
+    const msg = document.getElementById('class-load-message');
+    if (msg) {
+        msg.textContent = '正在加载...';
+        msg.className = 'loading-message';
+    }
+
+    try {
+        const response = await fetch(`/api/model/classes?model_path=${encodeURIComponent(modelPath)}`);
+        const data = await response.json();
+
+        if (data.success) {
+            classConfigs = data.classes;
+            renderClassConfigs();
+
+            // 显示成功消息
+            if (msg) {
+                msg.textContent = `成功加载 ${data.classes.length} 个类别`;
+                msg.className = 'success-message';
+                setTimeout(() => { msg.textContent = ''; }, 3000);
+            }
+        } else {
+            alert(`加载类别失败: ${data.message}`);
+            if (msg) {
+                msg.textContent = '加载失败';
+                msg.className = 'error-message';
+            }
+        }
+    } catch (error) {
+        console.error('加载类别失败:', error);
+        alert('加载类别失败，请检查网络连接');
+        if (msg) {
+            msg.textContent = '加载失败';
+            msg.className = 'error-message';
+        }
+    }
+}
+
+// 全选所有类别
+function selectAllClasses() {
+    classConfigs.forEach(config => config.enabled = true);
+    renderClassConfigs();
+}
+
+// 全不选
+function deselectAllClasses() {
+    classConfigs.forEach(config => config.enabled = false);
+    renderClassConfigs();
+}
+
+// 设置所有类别的默认置信度
+function setAllClassConfidences() {
+    const defaultConf = parseFloat(document.getElementById('default-confidence')?.value || 0.2);
+    classConfigs.forEach(config => {
+        config.confidence = defaultConf;
+    });
+    renderClassConfigs();
 }
 
 // 渲染类别配置UI
 function renderClassConfigs() {
     const container = document.getElementById('class-configs-container');
     if (!container) return;
-    
-    container.innerHTML = '';
-    
-    classConfigs.forEach((config, index) => {
-        const item = document.createElement('div');
-        item.className = `class-config-item ${!config.enabled ? 'disabled' : ''}`;
-        item.innerHTML = `
-            <div class="form-group">
-                <label>类别ID</label>
-                <input type="number" value="${config.class_id}" min="0" 
-                       onchange="updateClassConfig(${index}, 'class_id', this.value)">
+
+    if (classConfigs.length === 0) {
+        container.innerHTML = `
+            <div class="no-classes-message">
+                <p>尚未加载类别配置</p>
+                <p>请点击"从模型加载类别"按钮，或手动添加类别</p>
             </div>
-            <div class="form-group">
-                <label>类别名称</label>
-                <input type="text" value="${config.name}" 
-                       onchange="updateClassConfig(${index}, 'name', this.value)">
-            </div>
-            <div class="form-group">
-                <label>置信度阈值</label>
-                <input type="number" value="${config.confidence}" min="0.1" max="1.0" step="0.05"
-                       onchange="updateClassConfig(${index}, 'confidence', this.value)">
-            </div>
-            <div class="form-group">
-                <label>启用检测</label>
-                <input type="checkbox" ${config.enabled ? 'checked' : ''} style="width: auto;"
-                       onchange="toggleClassConfig(${index}, this.checked)">
-            </div>
-            <button class="delete-btn" onclick="removeClassConfig(${index})">删除</button>
         `;
-        container.appendChild(item);
+        return;
+    }
+
+    let html = `
+        <table class="class-config-table">
+            <thead>
+                <tr>
+                    <th>类别ID</th>
+                    <th>类别名称</th>
+                    <th>置信度阈值</th>
+                    <th>启用</th>
+                    <th>操作</th>
+                </tr>
+            </thead>
+            <tbody>
+    `;
+
+    classConfigs.forEach((config, index) => {
+        html += `
+            <tr class="${!config.enabled ? 'disabled' : ''}">
+                <td>${config.class_id}</td>
+                <td>${config.name}</td>
+                <td>
+                    <input type="number"
+                           value="${config.confidence}"
+                           min="0.01" max="1.0" step="0.05"
+                           onchange="updateClassConfig(${index}, 'confidence', this.value)"
+                           class="confidence-input">
+                </td>
+                <td>
+                    <input type="checkbox"
+                           ${config.enabled ? 'checked' : ''}
+                           onchange="toggleClassConfig(${index}, this.checked)">
+                </td>
+                <td>
+                    <button class="delete-btn" onclick="removeClassConfig(${index})">删除</button>
+                </td>
+            </tr>
+        `;
     });
+
+    html += '</tbody></table>';
+    container.innerHTML = html;
 }
 
 // 更新类别配置
