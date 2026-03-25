@@ -187,27 +187,30 @@ class ChannelWorker(multiprocessing.Process):
             logger.info(f"[2/7] 初始化YOLO检测器...")
 
             # 准备类别配置
-            if not self.common_config.class_configs:
-                raise ValueError("必须在配置中提供 class_configs 类别配置")
-
-            class_configs = [
-                {
-                    "class_id": c.class_id,
-                    "name": c.name,
-                    "confidence": c.confidence,
-                    "enabled": c.enabled,
-                }
-                for c in self.common_config.class_configs
-            ]
+            class_configs = None
+            if self.common_config.class_configs:
+                # 使用用户提供的配置
+                class_configs = [
+                    {
+                        "class_id": c.class_id,
+                        "name": c.name,
+                        "confidence": c.confidence,
+                        "enabled": c.enabled,
+                    }
+                    for c in self.common_config.class_configs
+                ]
+                logger.info(f"使用配置的class_configs: {len(class_configs)} 个类别")
+            else:
+                logger.info("未提供class_configs，将自动从模型读取类别")
 
             self.detector = YOLODetector(
                 model_path=self.common_config.model_path,
                 class_configs=class_configs,
                 confidence_threshold=self.common_config.detection_confidence,
+                default_class_confidence=self.common_config.default_class_confidence,
                 imgsz=self.common_config.yolo_imgsz,
                 enable_performance_logging=self.common_config.enable_performance_logging,
             )
-            self.detector.load_model()
 
             # 记录类别信息
             if self.common_config.enable_performance_logging:
