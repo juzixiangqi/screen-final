@@ -16,3 +16,10 @@ wheels/
 .env
 .env.*
 !.env.example
+
+# Backup files
+*.backup
+*.bak
+
+# Windows null file
+nul
