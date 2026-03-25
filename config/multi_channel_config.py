@@ -108,10 +108,18 @@ class CommonConfig(BaseModel):
         default=0.5, description="YOLO检测全局置信度阈值(向后兼容)"
     )
 
-    # 新增：按类别配置
+    # 新增：默认类别置信度（当自动识别类别时使用）
+    default_class_confidence: float = Field(
+        default=0.2,
+        description="默认类别置信度阈值(自动识别类别时使用)",
+        ge=0.0,
+        le=1.0,
+    )
+
+    # 按类别配置（现在为可选，为空时自动从模型读取）
     class_configs: List[ClassConfig] = Field(
         default_factory=list,
-        description="各类别详细配置(优先级高于detection_confidence)",
+        description="各类别详细配置(可选，为空时自动从模型读取)",
     )
 
     detection_fps: int = Field(
